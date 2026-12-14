@@ -1,0 +1,15 @@
+[package]
+name = "lfo-dist"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+crc32fast = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+target-lexicon = { version = "0.13", features = ["serde_support"] }
+tempfile = "3"
+toml = "1"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

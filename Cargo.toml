@@ -1,3 +1,7 @@
+[workspace]
+members = ["dist"]
+default-members = [".", "dist"]
+
 [package]
 name = "lightforest-runtime"
 version = "0.1.0"
