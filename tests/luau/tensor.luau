@@ -26,6 +26,9 @@ assert(integers.shape[1] == 3 and tensor.sum(integers).dtype == "i64")
 assert(tensor.sqrt(integers).dtype == "f32")
 assert(tensor.ones({2}, "f64", "cpu").dtype == "f64")
 assert(tensor.rand({2, 3}, "f32", "cpu").shape[2] == 3)
+assert(tensor.randn({2, 3}, "f32", "cpu").shape[1] == 2)
+assert(tensor.empty({3}, "f64", "cpu").dtype == "f64")
+assert(tensor.slice(x, 2, 1, 3, 2).shape[2] == 2)
 assert(tensor.onesLike(x).shape[2] == 3 and tensor.zerosLike(integers).dtype == "i32")
 
 for _, op in {
