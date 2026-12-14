@@ -12,6 +12,13 @@ declare extern type Tensor with
     read dtype: TensorDType
     read device: string
     function reshape(self, shape: {number}): Tensor
+    function permute(self, dims: {number}): Tensor
+    function expand(self, shape: {number}): Tensor
+    function squeeze(self, dim: number?): Tensor
+    function unsqueeze(self, dim: number): Tensor
+    function flatten(self, first: number?, last: number?): Tensor
+    function chunk(self, chunks: number, dim: number?): {Tensor}
+    function split(self, size: number, dim: number?): {Tensor}
     function transpose(self, a: number, b: number): Tensor
     function slice(self, dim: number, first: number, last: number, step: number?): Tensor
     function select(self, dim: number, index: number): Tensor

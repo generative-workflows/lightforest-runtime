@@ -10,7 +10,7 @@ use anyhow::{Result, bail, ensure};
 use aten::AtenTensor;
 use storage::Storage;
 
-pub use aten::{Binary, DType, Init};
+pub use aten::{Binary, DType, Init, Join, Partition, Reduction, Unary};
 pub use execution::ExecutionContext;
 pub use storage::Region;
 
@@ -86,11 +86,11 @@ impl Tensor {
         self.device
     }
 
-    fn allocated(value: AtenTensor, dtype: DType, device: Device) -> Result<Self> {
+    fn allocated(value: AtenTensor, device: Device) -> Result<Self> {
         Ok(Self {
             shape: value.sizes()?,
             strides: value.strides()?,
-            dtype,
+            dtype: value.dtype()?,
             device,
             storage: Storage::Allocated(value),
         })
@@ -170,6 +170,52 @@ mod tests {
     }
 
     #[test]
+    fn pointwise_ops_and_reductions_use_aten_values_and_dtypes() -> Result<()> {
+        let ctx = ExecutionContext::default();
+        let x = Tensor::arange(-2., 4., 1., DType::I32, Device::Cpu)?.reshape(&ctx, &[2, 3])?;
+        let sum = x.reduce(&ctx, Reduction::Sum, Some(2), true)?;
+        assert_eq!(sum.dtype().name(), "i64");
+        assert_eq!(sum.shape(), [2, 1]);
+        assert_eq!(values(&sum), [-3., 6.]);
+        let x = x.cast(&ctx, DType::F32)?;
+        assert_eq!(
+            values(&x.unary(&ctx, Unary::Relu)?),
+            [0., 0., 0., 1., 2., 3.]
+        );
+        assert_eq!(
+            values(&x.clamp(&ctx, -1., 2.)?.pow(&ctx, 2.)?),
+            [1., 1., 0., 1., 4., 4.]
+        );
+        assert_eq!(
+            values(&x.reduce(&ctx, Reduction::Mean, None, false)?),
+            [0.5]
+        );
+        let sums = x
+            .softmax(&ctx, 2)?
+            .reduce(&ctx, Reduction::Sum, Some(2), false)?;
+        for sum in values(&sums) {
+            assert!((sum - 1.).abs() < 1e-6);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn split_views_and_joins_preserve_element_order() -> Result<()> {
+        let ctx = ExecutionContext::default();
+        let x = Tensor::arange(1., 7., 1., DType::F32, Device::Cpu)?.reshape(&ctx, &[2, 3])?;
+        let parts = x.partition(&ctx, Partition::Split, 2, 2)?;
+        assert_eq!(values(&parts[1]), [3., 6.]);
+        let original = ctx.acquire(&x)?;
+        assert!(original.aliases(&*ctx.acquire(&parts[1])?)?);
+        let joined = Tensor::join(&ctx, Join::Cat, &[&parts[1], &parts[0]], 2)?;
+        assert_eq!(values(&joined), [3., 1., 2., 6., 4., 5.]);
+        let rows = x.partition(&ctx, Partition::Chunk, 2, 1)?;
+        let stacked = Tensor::join(&ctx, Join::Stack, &[&rows[0], &rows[1]], 3)?;
+        assert_eq!(values(&stacked), [1., 4., 2., 5., 3., 6.]);
+        Ok(())
+    }
+
+    #[test]
     fn native_views_retain_storage_and_copies_are_independent() -> Result<()> {
         let ctx = ExecutionContext::default();
         let x = Tensor::from_values(&[1., 2., 3., 4., 5., 6.], DType::F32, Device::Cpu)?
@@ -181,6 +227,10 @@ mod tests {
             x.slice(&ctx, 2, 2, 3, 1)?,
             x.select(&ctx, 1, 2)?,
             x.reshape(&ctx, &[6])?,
+            x.permute(&ctx, &[2, 1])?,
+            x.unsqueeze(&ctx, 3)?.expand(&ctx, &[-1, -1, 2])?,
+            x.unsqueeze(&ctx, 1)?.squeeze(&ctx, None)?,
+            x.flatten(&ctx, None, None)?,
             x.contiguous(&ctx)?,
             x.transpose(&ctx, 1, 2)?,
         ] {
@@ -191,6 +241,7 @@ mod tests {
             x.index_select(&ctx, 1, &indices)?,
             transposed.contiguous(&ctx)?,
             transposed.reshape(&ctx, &[6])?,
+            transposed.flatten(&ctx, None, None)?,
         ] {
             assert!(!original.aliases(&*ctx.acquire(&copy)?)?);
         }

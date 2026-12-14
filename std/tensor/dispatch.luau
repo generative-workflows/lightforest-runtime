@@ -60,8 +60,8 @@ local function diagnostic(name: string)
     print(`Implicit dequantization for tensor.{name}`)
 end
 
-function dispatch.unary<A...>(name: string, native: (Tensor, A...) -> Tensor)
-    return function(x: TensorLike, ...: A...): TensorLike
+local function unary<R, A...>(name: string, native: (Tensor, A...) -> R)
+    return function(x: TensorLike, ...: A...): R
         local ops = operand(x)
         if not ops then
             return native(x :: Tensor, ...)
@@ -72,6 +72,38 @@ function dispatch.unary<A...>(name: string, native: (Tensor, A...) -> Tensor)
         end
         diagnostic(name)
         return native(convert(x, ops), ...)
+    end
+end
+
+function dispatch.unary<A...>(name: string, native: (Tensor, A...) -> Tensor): (TensorLike, A...) -> TensorLike
+    return unary(name, native)
+end
+
+type TensorList = {read [number]: TensorLike}
+function dispatch.partition(name: string, native: (Tensor, number, number?) -> {Tensor}): (TensorLike, number, number?) -> TensorList
+    return unary(name, native)
+end
+
+function dispatch.join(name: string, native: ({Tensor}, number?) -> Tensor)
+    return function(inputs: TensorList, dim: number?): TensorLike
+        local ops: Handlers? = nil
+        for i = 1, #inputs do
+            ops = combine(ops, operand(inputs[i]))
+            assert(inputs[i].dtype == inputs[1].dtype, "incompatible logical dtypes")
+        end
+        if not ops then
+            return native(inputs :: {Tensor}, dim)
+        end
+        local result = handler(ops, name, inputs, dim)
+        if not rawequal(result, declined) then
+            return result
+        end
+        diagnostic(name)
+        local dense: {Tensor} = {}
+        for i = 1, #inputs do
+            dense[i] = convert(inputs[i], dispatch.protocol(inputs[i]))
+        end
+        return native(dense, dim)
     end
 end
 

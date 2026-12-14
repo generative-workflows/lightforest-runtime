@@ -35,6 +35,30 @@ local y = tensor.matmul(x, x:transpose(1, 2))
 print(y.shape[1], y.shape[2])
 ```
 
+## Tensor operations
+
+Use the flat `tensor` namespace for both native and custom tensors.
+Dimensions start at one. The stop value in `arange(start, stop, step, dtype, device)`
+is exclusive.
+
+```lua
+local tensor = require("@std/tensor")
+local x = tensor.arange(0, 6, 1, "f32", "cpu"):reshape({2, 3})
+local probabilities = tensor.softmax(x, 2)
+local rowMeans = tensor.mean(x, 2, true) -- shape {2, 1}
+local columns = tensor.split(x, 1, 2)
+local restored = tensor.cat(columns, 2)
+```
+
+- `sum`, `mean`, `amax` and `amin` accept an optional dimension and a
+  `keepDim` flag. Omit the dimension to reduce all elements.
+- `clamp(x, min, max)` and `pow(x, exponent)` take scalar arguments.
+- `cat` and `stack` take a list of tensors with matching dtypes.
+  `chunk(x, count, dim)` and `split(x, size, dim)` return lists of views
+  for native inputs. All four operations default to dimension one.
+- `flatten(x, first, last)` defaults to the full dimension range.
+  `squeeze(x)` removes all singleton dimensions. Pass a dimension to target one.
+
 ## Tensor indexing
 
 Dimensions and positions start at one. Negative positions count from the end,

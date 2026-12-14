@@ -1,36 +1,202 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
-use super::{AtenTensor, Binary, DType, Device, ExecutionContext, Init, Tensor};
+use super::{
+    AtenTensor, Binary, DType, Device, ExecutionContext, Init, Join, Partition, Reduction, Tensor,
+    Unary,
+};
 
 impl Tensor {
+    // Construction
+    pub fn arange(start: f64, end: f64, step: f64, dtype: DType, device: Device) -> Result<Self> {
+        Self::allocated(AtenTensor::arange(start, end, step, dtype)?, device)
+    }
+
     pub fn create(init: Init, shape: &[i64], dtype: DType, device: Device) -> Result<Self> {
-        Self::allocated(AtenTensor::create(init, shape, dtype)?, dtype, device)
+        Self::allocated(AtenTensor::create(init, shape, dtype)?, device)
     }
 
     pub fn from_values(values: &[f64], dtype: DType, device: Device) -> Result<Self> {
-        Self::allocated(AtenTensor::from_values(values, dtype)?, dtype, device)
+        Self::allocated(AtenTensor::from_values(values, dtype)?, device)
     }
 
+    // Storage
     pub fn cast(&self, ctx: &ExecutionContext, dtype: DType) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.cast(dtype)?, dtype, self.device)
+        Self::allocated(ctx.acquire(self)?.cast(dtype)?, self.device)
     }
 
-    fn check_dtype(&self, other: &Self) -> Result<()> {
-        ensure!(self.dtype == other.dtype, "incompatible dtypes");
-        Ok(())
+    pub fn contiguous(&self, ctx: &ExecutionContext) -> Result<Self> {
+        self.view(ctx.acquire(self)?.contiguous()?)
     }
 
+    pub fn duplicate(&self, ctx: &ExecutionContext) -> Result<Self> {
+        Self::allocated(ctx.acquire(self)?.duplicate()?, self.device)
+    }
+
+    // Indexing
+    pub fn index_select(&self, ctx: &ExecutionContext, dim: i64, indices: &Self) -> Result<Self> {
+        let d = self.dimension(dim)?;
+        ensure!(
+            matches!(indices.dtype, DType::I64 | DType::I32),
+            "expected integer indices"
+        );
+        Self::allocated(
+            ctx.acquire(self)?.gather(d, &*ctx.acquire(indices)?)?,
+            self.device,
+        )
+    }
+
+    pub fn select(&self, ctx: &ExecutionContext, dim: i64, index: i64) -> Result<Self> {
+        let d = self.dimension(dim)?;
+        ensure!(
+            index >= 1 && index <= self.shape[d as usize],
+            "index out of range"
+        );
+        self.view(ctx.acquire(self)?.select(d, index - 1)?)
+    }
+
+    pub fn slice(
+        &self,
+        ctx: &ExecutionContext,
+        dim: i64,
+        first: i64,
+        last: i64,
+        step: i64,
+    ) -> Result<Self> {
+        let d = self.dimension(dim)?;
+        ensure!(
+            step > 0 && first >= 1 && first <= last && last <= self.shape[d as usize],
+            "invalid slice"
+        );
+        self.view(ctx.acquire(self)?.slice(d, first - 1, last, step)?)
+    }
+
+    // Shape
+    pub fn expand(&self, ctx: &ExecutionContext, shape: &[i64]) -> Result<Self> {
+        self.view(ctx.acquire(self)?.expand(shape)?)
+    }
+
+    pub fn flatten(
+        &self,
+        ctx: &ExecutionContext,
+        first: Option<i64>,
+        last: Option<i64>,
+    ) -> Result<Self> {
+        let first = first.map(|d| self.dimension(d)).transpose()?.unwrap_or(0);
+        let last = last.map(|d| self.dimension(d)).transpose()?.unwrap_or(-1);
+        self.view(ctx.acquire(self)?.flatten(first, last)?)
+    }
+
+    pub fn permute(&self, ctx: &ExecutionContext, dims: &[i64]) -> Result<Self> {
+        let dims = dims
+            .iter()
+            .map(|&d| self.dimension(d))
+            .collect::<Result<Vec<_>>>()?;
+        self.view(ctx.acquire(self)?.permute(&dims)?)
+    }
+
+    pub fn reshape(&self, ctx: &ExecutionContext, shape: &[i64]) -> Result<Self> {
+        self.view(ctx.acquire(self)?.reshape(shape)?)
+    }
+
+    pub fn squeeze(&self, ctx: &ExecutionContext, dim: Option<i64>) -> Result<Self> {
+        let dim = dim.map(|d| self.dimension(d)).transpose()?;
+        self.view(ctx.acquire(self)?.squeeze(dim.as_slice())?)
+    }
+
+    pub fn transpose(&self, ctx: &ExecutionContext, a: i64, b: i64) -> Result<Self> {
+        let (a, b) = (self.dimension(a)?, self.dimension(b)?);
+        self.view(ctx.acquire(self)?.transpose(a, b)?)
+    }
+
+    pub fn unsqueeze(&self, ctx: &ExecutionContext, dim: i64) -> Result<Self> {
+        let dim = self.insertion_dimension(dim)?;
+        self.view(ctx.acquire(self)?.unsqueeze(dim)?)
+    }
+
+    // Pointwise
     pub fn binary(&self, ctx: &ExecutionContext, op: Binary, other: &Self) -> Result<Self> {
         self.check_dtype(other)?;
         let value = ctx.acquire(self)?.binary(op, &*ctx.acquire(other)?)?;
-        let dtype = if op == Binary::Div
-            && matches!(self.dtype, DType::I64 | DType::I32 | DType::I8 | DType::U8)
-        {
-            DType::F32
+        Self::allocated(value, self.device)
+    }
+
+    pub fn clamp(&self, ctx: &ExecutionContext, low: f64, high: f64) -> Result<Self> {
+        Self::allocated(ctx.acquire(self)?.clamp(low, high)?, self.device)
+    }
+
+    pub fn pow(&self, ctx: &ExecutionContext, exponent: f64) -> Result<Self> {
+        Self::allocated(ctx.acquire(self)?.pow(exponent)?, self.device)
+    }
+
+    pub fn unary(&self, ctx: &ExecutionContext, op: Unary) -> Result<Self> {
+        Self::allocated(ctx.acquire(self)?.unary(op)?, self.device)
+    }
+
+    // Reductions
+    pub fn reduce(
+        &self,
+        ctx: &ExecutionContext,
+        op: Reduction,
+        dim: Option<i64>,
+        keep: bool,
+    ) -> Result<Self> {
+        let dim = dim.map(|d| self.dimension(d)).transpose()?;
+        Self::allocated(
+            ctx.acquire(self)?.reduce(op, dim.as_slice(), keep)?,
+            self.device,
+        )
+    }
+
+    // Composition
+    pub fn join(ctx: &ExecutionContext, op: Join, inputs: &[&Self], dim: i64) -> Result<Self> {
+        let first = inputs.first().context("expected at least one tensor")?;
+        let dim = if op == Join::Stack {
+            first.insertion_dimension(dim)?
         } else {
-            self.dtype
+            first.dimension(dim)?
         };
-        Self::allocated(value, dtype, self.device)
+        for t in inputs {
+            first.check_dtype(t)?;
+        }
+        let values = inputs
+            .iter()
+            .map(|t| ctx.acquire(t))
+            .collect::<Result<Vec<_>>>()?;
+        let result = AtenTensor::join(op, values.iter().map(|t| &**t), dim)?;
+        Self::allocated(result, first.device)
+    }
+
+    pub fn partition(
+        &self,
+        ctx: &ExecutionContext,
+        op: Partition,
+        n: i64,
+        dim: i64,
+    ) -> Result<Vec<Self>> {
+        let dim = self.dimension(dim)?;
+        ensure!(n > 0, "expected a positive size or chunk count");
+        ctx.acquire(self)?
+            .partition(op, n, dim)?
+            .into_iter()
+            .map(|value| self.view(value))
+            .collect()
+    }
+
+    // Activations
+    pub fn softmax(&self, ctx: &ExecutionContext, dim: i64) -> Result<Self> {
+        let dim = self.dimension(dim)?;
+        Self::allocated(ctx.acquire(self)?.softmax(dim)?, self.device)
+    }
+
+    // Layers
+    pub fn attention(&self, ctx: &ExecutionContext, k: &Self, v: &Self) -> Result<Self> {
+        self.check_dtype(k)?;
+        self.check_dtype(v)?;
+        Self::allocated(
+            ctx.acquire(self)?
+                .attention(&*ctx.acquire(k)?, &*ctx.acquire(v)?)?,
+            self.device,
+        )
     }
 
     pub fn linear(
@@ -55,7 +221,7 @@ impl Tensor {
         } else {
             x.linear(&w)?
         };
-        Self::allocated(value, self.dtype, self.device)
+        Self::allocated(value, self.device)
     }
 
     pub fn rms_norm(&self, ctx: &ExecutionContext, weight: &Self, eps: f64) -> Result<Self> {
@@ -69,24 +235,14 @@ impl Tensor {
         );
         Self::allocated(
             ctx.acquire(self)?.rms_norm(&*ctx.acquire(weight)?, eps)?,
-            self.dtype,
             self.device,
         )
     }
 
-    pub fn gelu(&self, ctx: &ExecutionContext) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.gelu()?, self.dtype, self.device)
-    }
-
-    pub fn attention(&self, ctx: &ExecutionContext, k: &Self, v: &Self) -> Result<Self> {
-        self.check_dtype(k)?;
-        self.check_dtype(v)?;
-        Self::allocated(
-            ctx.acquire(self)?
-                .attention(&*ctx.acquire(k)?, &*ctx.acquire(v)?)?,
-            self.dtype,
-            self.device,
-        )
+    // Validation
+    fn check_dtype(&self, other: &Self) -> Result<()> {
+        ensure!(self.dtype == other.dtype, "incompatible dtypes");
+        Ok(())
     }
 
     fn dimension(&self, dim: i64) -> Result<i64> {
@@ -97,58 +253,11 @@ impl Tensor {
         Ok(dim - 1)
     }
 
-    pub fn reshape(&self, ctx: &ExecutionContext, shape: &[i64]) -> Result<Self> {
-        self.view(ctx.acquire(self)?.reshape(shape)?)
-    }
-
-    pub fn transpose(&self, ctx: &ExecutionContext, a: i64, b: i64) -> Result<Self> {
-        let (a, b) = (self.dimension(a)?, self.dimension(b)?);
-        self.view(ctx.acquire(self)?.transpose(a, b)?)
-    }
-
-    pub fn slice(
-        &self,
-        ctx: &ExecutionContext,
-        dim: i64,
-        first: i64,
-        last: i64,
-        step: i64,
-    ) -> Result<Self> {
-        let d = self.dimension(dim)?;
+    fn insertion_dimension(&self, dim: i64) -> Result<i64> {
         ensure!(
-            step > 0 && first >= 1 && first <= last && last <= self.shape[d as usize],
-            "invalid slice"
+            (1..=self.shape.len() as i64 + 1).contains(&dim),
+            "dimension out of range"
         );
-        self.view(ctx.acquire(self)?.slice(d, first - 1, last, step)?)
-    }
-
-    pub fn select(&self, ctx: &ExecutionContext, dim: i64, index: i64) -> Result<Self> {
-        let d = self.dimension(dim)?;
-        ensure!(
-            index >= 1 && index <= self.shape[d as usize],
-            "index out of range"
-        );
-        self.view(ctx.acquire(self)?.select(d, index - 1)?)
-    }
-
-    pub fn index_select(&self, ctx: &ExecutionContext, dim: i64, indices: &Self) -> Result<Self> {
-        let d = self.dimension(dim)?;
-        ensure!(
-            matches!(indices.dtype, DType::I64 | DType::I32),
-            "expected integer indices"
-        );
-        Self::allocated(
-            ctx.acquire(self)?.gather(d, &*ctx.acquire(indices)?)?,
-            self.dtype,
-            self.device,
-        )
-    }
-
-    pub fn duplicate(&self, ctx: &ExecutionContext) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.duplicate()?, self.dtype, self.device)
-    }
-
-    pub fn contiguous(&self, ctx: &ExecutionContext) -> Result<Self> {
-        self.view(ctx.acquire(self)?.contiguous()?)
+        Ok(dim - 1)
     }
 }

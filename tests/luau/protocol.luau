@@ -71,6 +71,16 @@ assert(tensor.gelu(b).shape[1] == 2 and conversions == 9)
 assert(not pcall(tensor.matmul, b, tensor.cast(x, "f16")))
 assert(conversions == 9)
 
+ops.stack = function(inputs, dim)
+    assert(inputs[1] == b and inputs[2] == x and dim == 1)
+    return b
+end
+assert(rawequal(tensor.stack({b, x}, 1), b) and conversions == 9)
+assert(tensor.stack({a, b}).shape[1] == 2 and conversions == 11)
+assert(tensor.cat({x, a}, 2).shape[2] == 6 and conversions == 12)
+assert(#tensor.split(a, 1) == 2 and conversions == 13)
+assert(tensor.sum(a, 1).shape[1] == 3 and conversions == 14)
+
 -- A custom representation can be just a table with a shared operation table.
 local bare = setmetatable({ dtype = "f32" :: tensor.DType }, {
     __tensor = { dequantize = function() return x end },

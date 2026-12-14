@@ -18,6 +18,21 @@ static at::ScalarType scalar(DType dtype) {
     throw std::invalid_argument("unknown dtype");
 }
 
+DType dtype(const Handle& t) {
+    switch (t.scalar_type()) {
+        case at::kFloat: return DType::F32;
+        case at::kHalf: return DType::F16;
+        case at::kBFloat16: return DType::BF16;
+        case at::kDouble: return DType::F64;
+        case at::kLong: return DType::I64;
+        case at::kInt: return DType::I32;
+        case at::kChar: return DType::I8;
+        case at::kByte: return DType::U8;
+        case at::kFloat8_e4m3fn: return DType::F8E4M3;
+        default: throw std::invalid_argument("unsupported result dtype");
+    }
+}
+
 static Tensor wrap(Handle value) {
     return std::make_unique<Handle>(std::move(value));
 }
@@ -27,10 +42,16 @@ Tensor create(Init init, Shape shape, DType dtype) {
     auto type = scalar(dtype);
     switch (init) {
         case Init::Empty: return wrap(at::empty(dims, type));
-        case Init::Zeros: return wrap(at::zeros(dims, type));
+        case Init::Ones: return wrap(at::ones(dims, type));
+        case Init::Rand: return wrap(at::rand(dims, type));
         case Init::Randn: return wrap(at::randn(dims, type));
+        case Init::Zeros: return wrap(at::zeros(dims, type));
     }
     throw std::invalid_argument("unknown initializer");
+}
+
+Tensor arange(double start, double end, double step, DType dtype) {
+    return wrap(at::arange(start, end, step, scalar(dtype)));
 }
 
 Tensor from_values(rust::Slice<const double> data, DType dtype) {
@@ -63,10 +84,13 @@ rust::Vec<double> values(const Handle& t) {
 Tensor cast(const Handle& t, DType dtype) { return wrap(t.to(scalar(dtype))); }
 Tensor binary(Binary op, const Handle& x, const Handle& y) {
     switch (op) {
+        // Pointwise
         case Binary::Add: return wrap(x + y);
-        case Binary::Sub: return wrap(x - y);
-        case Binary::Mul: return wrap(x * y);
         case Binary::Div: return wrap(x / y);
+        case Binary::Mul: return wrap(x * y);
+        case Binary::Sub: return wrap(x - y);
+
+        // Layers
         case Binary::Matmul: return wrap(at::matmul(x, y));
     }
     throw std::invalid_argument("unknown operation");
@@ -79,7 +103,64 @@ Tensor linear_bias(const Handle& x, const Handle& w, const Handle& b) {
 Tensor rms_norm(const Handle& x, const Handle& w, double eps) {
     return wrap(at::rms_norm(x, w.sizes(), w, eps));
 }
-Tensor gelu(const Handle& x) { return wrap(at::gelu(x)); }
+Tensor unary(Unary op, const Handle& x) {
+    switch (op) {
+        // Construction
+        case Unary::OnesLike: return wrap(at::ones_like(x));
+        case Unary::ZerosLike: return wrap(at::zeros_like(x));
+
+        // Pointwise
+        case Unary::Abs: return wrap(at::abs(x));
+        case Unary::Cos: return wrap(at::cos(x));
+        case Unary::Exp: return wrap(at::exp(x));
+        case Unary::Log: return wrap(at::log(x));
+        case Unary::Neg: return wrap(at::neg(x));
+        case Unary::Rsqrt: return wrap(at::rsqrt(x));
+        case Unary::Sin: return wrap(at::sin(x));
+        case Unary::Sqrt: return wrap(at::sqrt(x));
+        case Unary::Square: return wrap(at::square(x));
+
+        // Activations
+        case Unary::Gelu: return wrap(at::gelu(x));
+        case Unary::Relu: return wrap(at::relu(x));
+        case Unary::Sigmoid: return wrap(at::sigmoid(x));
+        case Unary::Silu: return wrap(at::silu(x));
+        case Unary::Tanh: return wrap(at::tanh(x));
+    }
+    throw std::invalid_argument("unknown unary operation");
+}
+
+Tensor clamp(const Handle& x, double low, double high) { return wrap(at::clamp(x, low, high)); }
+Tensor pow(const Handle& x, double exponent) { return wrap(at::pow(x, exponent)); }
+Tensor softmax(const Handle& x, int64_t dim) { return wrap(at::softmax(x, dim)); }
+
+Tensor reduce(Reduction op, const Handle& x, Shape dims, bool keep) {
+    at::IntArrayRef axes(dims.data(), dims.size());
+    switch (op) {
+        case Reduction::Amax: return wrap(at::amax(x, axes, keep));
+        case Reduction::Amin: return wrap(at::amin(x, axes, keep));
+        case Reduction::Mean: return wrap(at::mean(x, axes, keep));
+        case Reduction::Sum: return wrap(at::sum(x, axes, keep));
+    }
+    throw std::invalid_argument("unknown reduction");
+}
+
+void append(std::vector<Handle>& inputs, const Handle& x) { inputs.push_back(x); }
+Tensor join(Join op, const std::vector<Handle>& inputs, int64_t dim) {
+    switch (op) {
+        case Join::Cat: return wrap(at::cat(inputs, dim));
+        case Join::Stack: return wrap(at::stack(inputs, dim));
+    }
+    throw std::invalid_argument("unknown join operation");
+}
+
+std::unique_ptr<std::vector<Handle>> partition(Partition op, const Handle& x, int64_t n, int64_t dim) {
+    switch (op) {
+        case Partition::Chunk: return std::make_unique<std::vector<Handle>>(x.chunk(n, dim));
+        case Partition::Split: return std::make_unique<std::vector<Handle>>(x.split(n, dim));
+    }
+    throw std::invalid_argument("unknown partition operation");
+}
 Tensor attention(const Handle& q, const Handle& k, const Handle& v) {
     return wrap(at::scaled_dot_product_attention(q, k, v));
 }
@@ -87,6 +168,18 @@ Tensor attention(const Handle& q, const Handle& k, const Handle& v) {
 Tensor reshape(const Handle& x, Shape shape) {
     return wrap(x.reshape(at::IntArrayRef(shape.data(), shape.size())));
 }
+Tensor permute(const Handle& x, Shape dims) {
+    return wrap(x.permute(at::IntArrayRef(dims.data(), dims.size())));
+}
+Tensor expand(const Handle& x, Shape dims) {
+    return wrap(x.expand(at::IntArrayRef(dims.data(), dims.size())));
+}
+Tensor squeeze(const Handle& x, Shape dims) {
+    if (dims.empty()) return wrap(x.squeeze());
+    return wrap(x.squeeze(at::IntArrayRef(dims.data(), dims.size())));
+}
+Tensor unsqueeze(const Handle& x, int64_t dim) { return wrap(x.unsqueeze(dim)); }
+Tensor flatten(const Handle& x, int64_t first, int64_t last) { return wrap(x.flatten(first, last)); }
 Tensor transpose(const Handle& x, int64_t a, int64_t b) { return wrap(x.transpose(a, b)); }
 Tensor slice(const Handle& x, int64_t dim, int64_t first, int64_t last, int64_t step) {
     return wrap(x.slice(dim, first, last, step));

@@ -76,7 +76,7 @@ impl Parts<'_> {
         let inputs = self.acquire(ctx)?;
         let mut result = AtenTensor::create(Init::Empty, shape, dtype)?;
         inputs.decode(&mut result, 0)?;
-        Tensor::allocated(result, dtype, self.data.device())
+        Tensor::allocated(result, self.data.device())
     }
 
     pub fn linear(
@@ -116,7 +116,7 @@ impl Parts<'_> {
             }
         };
         if tile_rows == rows {
-            return Tensor::allocated(compute(0, rows)?, dtype, x.device());
+            return Tensor::allocated(compute(0, rows)?, x.device());
         }
         let mut output_shape = x.shape().to_vec();
         *output_shape.last_mut().context("expected a linear input")? = rows;
@@ -127,7 +127,7 @@ impl Parts<'_> {
             result.copy_columns(start, &compute(start, count)?)?;
             start += count;
         }
-        Tensor::allocated(result, dtype, x.device())
+        Tensor::allocated(result, x.device())
     }
 }
 

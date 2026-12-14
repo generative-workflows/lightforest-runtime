@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
-use cxx::UniquePtr;
+use cxx::{CxxVector, UniquePtr};
 
-pub use ffi::{Binary, DType, Init};
+pub use ffi::{Binary, DType, Init, Join, Partition, Reduction, Unary};
 
 // SAFETY: Native functions accept borrowed slices only for the duration of
 // each call and return owned tensors. C++ exceptions cross as Results.
@@ -18,22 +18,73 @@ mod ffi {
         U8,
         F8E4M3,
     }
+
     enum Init {
         Empty,
-        Zeros,
+        Ones,
+        Rand,
         Randn,
+        Zeros,
     }
+
     enum Binary {
+        // Pointwise
         Add,
-        Sub,
-        Mul,
         Div,
+        Mul,
+        Sub,
+
+        // Layers
         Matmul,
     }
+
+    enum Unary {
+        // Construction
+        OnesLike,
+        ZerosLike,
+
+        // Pointwise
+        Abs,
+        Cos,
+        Exp,
+        Log,
+        Neg,
+        Rsqrt,
+        Sin,
+        Sqrt,
+        Square,
+
+        // Activations
+        Gelu,
+        Relu,
+        Sigmoid,
+        Silu,
+        Tanh,
+    }
+
+    enum Reduction {
+        Amax,
+        Amin,
+        Mean,
+        Sum,
+    }
+
+    enum Join {
+        Cat,
+        Stack,
+    }
+
+    enum Partition {
+        Chunk,
+        Split,
+    }
+
     unsafe extern "C++" {
         include!("lightforest-runtime/native/aten.h");
         type Handle;
         fn create(init: Init, shape: &[i64], dtype: DType) -> Result<UniquePtr<Handle>>;
+        fn arange(start: f64, end: f64, step: f64, dtype: DType) -> Result<UniquePtr<Handle>>;
+        fn dtype(t: &Handle) -> Result<DType>;
         fn from_values(values: &[f64], dtype: DType) -> Result<UniquePtr<Handle>>;
         fn load_bytes(
             bytes: &[u8],
@@ -56,7 +107,25 @@ mod ffi {
         fn linear(x: &Handle, w: &Handle) -> Result<UniquePtr<Handle>>;
         fn linear_bias(x: &Handle, w: &Handle, bias: &Handle) -> Result<UniquePtr<Handle>>;
         fn rms_norm(x: &Handle, w: &Handle, eps: f64) -> Result<UniquePtr<Handle>>;
-        fn gelu(x: &Handle) -> Result<UniquePtr<Handle>>;
+        fn unary(op: Unary, x: &Handle) -> Result<UniquePtr<Handle>>;
+        fn clamp(x: &Handle, low: f64, high: f64) -> Result<UniquePtr<Handle>>;
+        fn pow(x: &Handle, exponent: f64) -> Result<UniquePtr<Handle>>;
+        fn softmax(x: &Handle, dim: i64) -> Result<UniquePtr<Handle>>;
+        fn reduce(op: Reduction, x: &Handle, dims: &[i64], keep: bool)
+        -> Result<UniquePtr<Handle>>;
+        fn permute(x: &Handle, dims: &[i64]) -> Result<UniquePtr<Handle>>;
+        fn expand(x: &Handle, shape: &[i64]) -> Result<UniquePtr<Handle>>;
+        fn squeeze(x: &Handle, dims: &[i64]) -> Result<UniquePtr<Handle>>;
+        fn unsqueeze(x: &Handle, dim: i64) -> Result<UniquePtr<Handle>>;
+        fn flatten(x: &Handle, first: i64, last: i64) -> Result<UniquePtr<Handle>>;
+        fn append(inputs: Pin<&mut CxxVector<Handle>>, x: &Handle) -> Result<()>;
+        fn join(op: Join, inputs: &CxxVector<Handle>, dim: i64) -> Result<UniquePtr<Handle>>;
+        fn partition(
+            op: Partition,
+            x: &Handle,
+            n: i64,
+            dim: i64,
+        ) -> Result<UniquePtr<CxxVector<Handle>>>;
         fn attention(q: &Handle, k: &Handle, v: &Handle) -> Result<UniquePtr<Handle>>;
         fn reshape(x: &Handle, shape: &[i64]) -> Result<UniquePtr<Handle>>;
         fn transpose(x: &Handle, a: i64, b: i64) -> Result<UniquePtr<Handle>>;
@@ -96,6 +165,12 @@ impl AtenTensor {
     pub fn create(init: Init, shape: &[i64], dtype: DType) -> Result<Self> {
         Self::new(ffi::create(init, shape, dtype)?)
     }
+    pub fn arange(start: f64, end: f64, step: f64, dtype: DType) -> Result<Self> {
+        Self::new(ffi::arange(start, end, step, dtype)?)
+    }
+    pub fn dtype(&self) -> Result<DType> {
+        Ok(ffi::dtype(&self.0)?)
+    }
     pub fn from_values(values: &[f64], dtype: DType) -> Result<Self> {
         Self::new(ffi::from_values(values, dtype)?)
     }
@@ -132,8 +207,48 @@ impl AtenTensor {
     pub fn rms_norm(&self, w: &Self, eps: f64) -> Result<Self> {
         Self::new(ffi::rms_norm(&self.0, &w.0, eps)?)
     }
-    pub fn gelu(&self) -> Result<Self> {
-        Self::new(ffi::gelu(&self.0)?)
+    pub fn unary(&self, op: Unary) -> Result<Self> {
+        Self::new(ffi::unary(op, &self.0)?)
+    }
+    pub fn clamp(&self, low: f64, high: f64) -> Result<Self> {
+        Self::new(ffi::clamp(&self.0, low, high)?)
+    }
+    pub fn pow(&self, exponent: f64) -> Result<Self> {
+        Self::new(ffi::pow(&self.0, exponent)?)
+    }
+    pub fn softmax(&self, dim: i64) -> Result<Self> {
+        Self::new(ffi::softmax(&self.0, dim)?)
+    }
+    pub fn reduce(&self, op: Reduction, dims: &[i64], keep: bool) -> Result<Self> {
+        Self::new(ffi::reduce(op, &self.0, dims, keep)?)
+    }
+    pub fn permute(&self, dims: &[i64]) -> Result<Self> {
+        Self::new(ffi::permute(&self.0, dims)?)
+    }
+    pub fn expand(&self, shape: &[i64]) -> Result<Self> {
+        Self::new(ffi::expand(&self.0, shape)?)
+    }
+    pub fn squeeze(&self, dims: &[i64]) -> Result<Self> {
+        Self::new(ffi::squeeze(&self.0, dims)?)
+    }
+    pub fn unsqueeze(&self, dim: i64) -> Result<Self> {
+        Self::new(ffi::unsqueeze(&self.0, dim)?)
+    }
+    pub fn flatten(&self, first: i64, last: i64) -> Result<Self> {
+        Self::new(ffi::flatten(&self.0, first, last)?)
+    }
+    pub fn join<'a>(op: Join, inputs: impl Iterator<Item = &'a Self>, dim: i64) -> Result<Self> {
+        let mut handles = CxxVector::new();
+        for input in inputs {
+            ffi::append(handles.pin_mut(), &input.0)?;
+        }
+        Self::new(ffi::join(op, &handles, dim)?)
+    }
+    pub fn partition(&self, op: Partition, n: i64, dim: i64) -> Result<Vec<Self>> {
+        ffi::partition(op, &self.0, n, dim)?
+            .iter()
+            .map(|part| Self::new(ffi::retain(part)?))
+            .collect()
     }
     pub fn attention(&self, k: &Self, v: &Self) -> Result<Self> {
         Self::new(ffi::attention(&self.0, &k.0, &v.0)?)
