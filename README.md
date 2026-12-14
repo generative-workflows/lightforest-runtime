@@ -1,14 +1,11 @@
 # Lightforest Runtime
 
-`lightforest-runtime` is a Rust library for running Luau programs with an
-embedded inference standard library.
-The current implementation exercises the CPU path from the
-[Node SDK design](https://github.com/generative-workflows/home/issues/7#issuecomment-7638072117).
+`lightforest-runtime` runs Luau programs in Rust with CPU and CUDA tensors.
 
 ## Run locally
 
-Install Rust with Cargo, a C++20 compiler and curl. Run these commands from
-the repository root. The installer currently ships pins for Linux x86-64 GNU.
+On Linux x86-64 (GNU), install Rust, a C++20 compiler and curl.
+CUDA builds also need CUDA Toolkit 13.2 (`CUDA_HOME` defaults to `/usr/local/cuda`).
 
 ```sh
 cargo run --locked -p lfo-dist -- install
@@ -20,17 +17,8 @@ cargo test --locked
 
 ### Portable distributions
 
-`lfo-dist` is a separate workspace crate. You can build and test it before
-installing LibTorch with `cargo test --locked -p lfo-dist`. The old
-`./setup-libtorch.sh` command forwards to `install`.
-
-The first compatible distribution in [dist/manifest.toml](dist/manifest.toml)
-wins. Selection checks each package's target and combines its series and local
-requirements. A single device must satisfy all CUDA requirements. The installer
-queries `nvidia-smi` for driver version and compute capability. If no compatible
-device is found, it explains why and selects CPU. Both distributions use
-standalone LibTorch 2.15.0. The CUDA 13.2 build still runs the SDK's CPU tensor
-operations. Selecting it does not add a Luau CUDA device.
+`lfo-dist` uses `nvidia-smi` to select the first compatible LibTorch build in
+[dist/manifest.toml](dist/manifest.toml), falling back to CPU.
 
 ```sh
 cargo run -p lfo-dist -- list
@@ -39,13 +27,9 @@ cargo run -p lfo-dist -- install linux-x64-cu132
 cargo run -p lfo-dist -- verify
 ```
 
-An explicit ID skips hardware detection so CI can assemble a distribution
-on a machine without that GPU. Installation caches SHA-256-checked ZIPs in
-`.dist/cache/`, extracts packages into a fresh directory, then updates
-`.dist/active`. Switching distributions keeps previous installations.
-`verify` checks cached archive hashes and the size and CRC of each installed
-file. Run `install` again after changing the manifest. Download or verification
-errors stop installation and leave the previous selection in place.
+An explicit ID skips hardware detection. `install` caches archives in
+`.dist/cache/` and updates `.dist/active` on success. `verify` checks cached
+archives and installed files. Rerun `install` after changing the manifest.
 
 Use `--path` to install or verify under another root. Set `LIBTORCH` to
 the unpacked directory containing `include/` and `lib/` to override the
@@ -56,19 +40,17 @@ cargo run -p lfo-dist -- install linux-x64-cpu --path /tmp/lfo
 LIBTORCH="/tmp/lfo/$(cat /tmp/lfo/active)/libtorch" cargo test --locked
 ```
 
-The [example host](examples/01-hello-world/main.rs) runs an embedded greeting
-when invoked without a script. The
-[transformer example](tests/transformer.luau) binds a small synthetic
-checkpoint and runs one transformer block with and without prefetch.
-The [NVFP4 test](tests/luau/nvfp4.luau) covers quantized weights and dense fallback.
+## Run a Luau script
 
-Pass a Luau file to run your own program.
+Pass the script path to the [example host](examples/01-hello-world/main.rs),
+as in the [transformer example](tests/transformer.luau) above.
 
 ```lua
+local device = require("@std/device")
 local tensor = require("@std/tensor")
-local x = tensor.fromTable({1, 2, 3, 4}, "f32", "cpu"):reshape({2, 2})
-local y = tensor.matmul(x, x:transpose(1, 2))
-print(y.shape[1], y.shape[2])
+local target = if device.isAvailable("cuda") then "cuda" else "cpu"
+local x = tensor.ones({2, 3}, "f32", target)
+print(x.device, x.device.name)
 ```
 
 ## Tensor operations
@@ -180,11 +162,11 @@ execution timeouts or memory budgets.
 - `std/` contains the Luau tensor, quantization, checkpoint and neural network
   modules. Cargo embeds these sources when building the runtime.
 
-## CPU implementation
+## Weight loading and execution
 
 Mapping records validated file regions and keeps the open file alive. Binding
 a managed weight records its computation dtype. The first operation requiring
-the data reads the region and copies it into ATen-owned storage. This uses
+the data reads the region and materializes it on the requested device. This uses
 synchronous file reads without OS memory mapping. Keep the checkpoint
 unchanged while it is in use. Resident buffers live as long as their handles
 or ATen aliases need them. Prefetch is advisory and currently does no work.
@@ -198,8 +180,8 @@ Ordinary tensors are native userdata. Custom Luau tensors can supply a
 can fall back to dense values when no specialization applies. See [tensor dispatch and execution](docs/tensor-execution.md)
 for the selection rules, temporary storage and residency guarantees.
 
-Fused NVFP4 linear, quantization, nonempty attention options, public autograd
-APIs and GPU execution are outside this initial build.
+NVFP4 remains CPU-only. Fused NVFP4 linear, quantization, nonempty attention
+options and public autograd APIs are outside this initial build.
 
 ## Release layout
 

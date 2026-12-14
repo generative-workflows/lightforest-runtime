@@ -83,8 +83,13 @@ impl Storage {
                 resident,
             } => resident.get_or_load(|| {
                 let bytes = region.read()?;
-                let value =
-                    AtenTensor::load_bytes(&bytes, original_shape, *stored, tensor.dtype())?;
+                let value = AtenTensor::load_bytes(
+                    &bytes,
+                    original_shape,
+                    *stored,
+                    tensor.dtype(),
+                    tensor.device(),
+                )?;
                 value.view(tensor.shape(), tensor.strides(), *offset)
             }),
         }

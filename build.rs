@@ -29,7 +29,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(format!("Incomplete LibTorch installation at {}", torch.display()).into());
     }
     println!("cargo:rerun-if-changed={}", lib.display());
-    cxx_build::bridge("src/tensor/aten.rs")
+    let cuda = lib.join("libtorch_cuda.so").is_file();
+    let mut build = cxx_build::bridge("src/tensor/aten.rs");
+    if cuda {
+        println!("cargo:rerun-if-env-changed=CUDA_HOME");
+        let include = env::var_os("CUDA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/usr/local/cuda"))
+            .join("include");
+        for header in [
+            "cuda_runtime_api.h",
+            "cusparse.h",
+            "cublas_v2.h",
+            "cublasLt.h",
+            "cusolverDn.h",
+        ] {
+            let path = include.join(header);
+            if !path.is_file() {
+                return Err(format!(
+                    "Missing {}. Install the CUDA Toolkit matching LibTorch and set CUDA_HOME to its root.",
+                    path.display()
+                ).into());
+            }
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        build.include(include).define("LIGHTFOREST_CUDA", None);
+    }
+    build
         .file("native/aten.cpp")
         .include(torch.join("include"))
         .std("c++20")
@@ -41,7 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let relative = match env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("linux") => {
-            if lib.join("libtorch_cuda.so").is_file() {
+            if cuda {
                 println!("cargo:rustc-link-lib=torch_cuda");
                 println!("cargo:rustc-link-lib=c10_cuda");
                 // ATen registers CUDA kernels when the library loads, even when

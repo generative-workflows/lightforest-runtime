@@ -1,5 +1,7 @@
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use cxx::{CxxVector, UniquePtr};
+
+use super::Device;
 
 pub use ffi::{Binary, DType, Init, Join, Partition, Reduction, Unary};
 
@@ -7,6 +9,24 @@ pub use ffi::{Binary, DType, Init, Join, Partition, Reduction, Unary};
 // each call and return owned tensors. C++ exceptions cross as Results.
 #[cxx::bridge(namespace = "lightforest")]
 mod ffi {
+    enum DeviceKind {
+        Cpu,
+        Cuda,
+    }
+
+    struct Placement {
+        kind: DeviceKind,
+        index: u8,
+    }
+
+    struct CudaProperties {
+        name: String,
+        total_memory: u64,
+        major: i32,
+        minor: i32,
+        multi_processor_count: i32,
+    }
+
     enum DType {
         F32,
         F16,
@@ -82,15 +102,36 @@ mod ffi {
     unsafe extern "C++" {
         include!("lightforest-runtime/native/aten.h");
         type Handle;
-        fn create(init: Init, shape: &[i64], dtype: DType) -> Result<UniquePtr<Handle>>;
-        fn arange(start: f64, end: f64, step: f64, dtype: DType) -> Result<UniquePtr<Handle>>;
+        fn cuda_count() -> Result<u8>;
+        fn cuda_current() -> Result<u8>;
+        fn cuda_properties(index: u8) -> Result<CudaProperties>;
+        fn cuda_synchronize(index: u8) -> Result<()>;
+        fn device(t: &Handle) -> Result<Placement>;
+        fn create(
+            init: Init,
+            shape: &[i64],
+            dtype: DType,
+            device: Placement,
+        ) -> Result<UniquePtr<Handle>>;
+        fn arange(
+            start: f64,
+            end: f64,
+            step: f64,
+            dtype: DType,
+            device: Placement,
+        ) -> Result<UniquePtr<Handle>>;
         fn dtype(t: &Handle) -> Result<DType>;
-        fn from_values(values: &[f64], dtype: DType) -> Result<UniquePtr<Handle>>;
+        fn from_values(
+            values: &[f64],
+            dtype: DType,
+            device: Placement,
+        ) -> Result<UniquePtr<Handle>>;
         fn load_bytes(
             bytes: &[u8],
             shape: &[i64],
             stored: DType,
             target: DType,
+            device: Placement,
         ) -> Result<UniquePtr<Handle>>;
         fn sizes(t: &Handle) -> Result<Vec<i64>>;
         fn strides(t: &Handle) -> Result<Vec<i64>>;
@@ -102,7 +143,7 @@ mod ffi {
             strides: &[i64],
             offset: i64,
         ) -> Result<UniquePtr<Handle>>;
-        fn cast(t: &Handle, dtype: DType) -> Result<UniquePtr<Handle>>;
+        fn to(t: &Handle, device: Placement, dtype: DType) -> Result<UniquePtr<Handle>>;
         fn binary(op: Binary, x: &Handle, y: &Handle) -> Result<UniquePtr<Handle>>;
         fn linear(x: &Handle, w: &Handle) -> Result<UniquePtr<Handle>>;
         fn linear_bias(x: &Handle, w: &Handle, bias: &Handle) -> Result<UniquePtr<Handle>>;
@@ -154,6 +195,55 @@ mod ffi {
     }
 }
 
+impl From<Device> for ffi::Placement {
+    fn from(device: Device) -> Self {
+        match device {
+            Device::Cpu => Self {
+                kind: ffi::DeviceKind::Cpu,
+                index: 0,
+            },
+            Device::Cuda(index) => Self {
+                kind: ffi::DeviceKind::Cuda,
+                index,
+            },
+        }
+    }
+}
+
+impl Device {
+    pub fn cuda_count() -> Result<u8> {
+        Ok(ffi::cuda_count()?)
+    }
+
+    pub fn cuda(index: Option<u8>) -> Result<Self> {
+        let count = Self::cuda_count()?;
+        let index = match index {
+            Some(index) => index,
+            None => {
+                ensure!(count > 0, "CUDA is unavailable");
+                ffi::cuda_current()?
+            }
+        };
+        ensure!(index < count, "device cuda:{index} is unavailable");
+        Ok(Self::Cuda(index))
+    }
+
+    fn cuda_index(self) -> Result<u8> {
+        match self {
+            Self::Cuda(index) => Ok(index),
+            Self::Cpu => bail!("expected a CUDA device, got cpu"),
+        }
+    }
+
+    pub fn cuda_properties(self) -> Result<ffi::CudaProperties> {
+        Ok(ffi::cuda_properties(self.cuda_index()?)?)
+    }
+
+    pub fn synchronize(self) -> Result<()> {
+        Ok(ffi::cuda_synchronize(self.cuda_index()?)?)
+    }
+}
+
 /// Owns one ATen tensor handle. ATen tracks shared data and autograd history.
 pub struct AtenTensor(UniquePtr<ffi::Handle>);
 
@@ -162,20 +252,40 @@ impl AtenTensor {
         ensure!(!value.is_null(), "ATen returned a null tensor");
         Ok(Self(value))
     }
-    pub fn create(init: Init, shape: &[i64], dtype: DType) -> Result<Self> {
-        Self::new(ffi::create(init, shape, dtype)?)
+    pub fn create(init: Init, shape: &[i64], dtype: DType, device: Device) -> Result<Self> {
+        Self::new(ffi::create(init, shape, dtype, device.into())?)
     }
-    pub fn arange(start: f64, end: f64, step: f64, dtype: DType) -> Result<Self> {
-        Self::new(ffi::arange(start, end, step, dtype)?)
+    pub fn arange(start: f64, end: f64, step: f64, dtype: DType, device: Device) -> Result<Self> {
+        Self::new(ffi::arange(start, end, step, dtype, device.into())?)
+    }
+    pub fn device(&self) -> Result<Device> {
+        let placement = ffi::device(&self.0)?;
+        match placement.kind {
+            ffi::DeviceKind::Cpu => Ok(Device::Cpu),
+            ffi::DeviceKind::Cuda => Ok(Device::Cuda(placement.index)),
+            _ => bail!("unsupported ATen device"),
+        }
     }
     pub fn dtype(&self) -> Result<DType> {
         Ok(ffi::dtype(&self.0)?)
     }
-    pub fn from_values(values: &[f64], dtype: DType) -> Result<Self> {
-        Self::new(ffi::from_values(values, dtype)?)
+    pub fn from_values(values: &[f64], dtype: DType, device: Device) -> Result<Self> {
+        Self::new(ffi::from_values(values, dtype, device.into())?)
     }
-    pub fn load_bytes(bytes: &[u8], shape: &[i64], stored: DType, target: DType) -> Result<Self> {
-        Self::new(ffi::load_bytes(bytes, shape, stored, target)?)
+    pub fn load_bytes(
+        bytes: &[u8],
+        shape: &[i64],
+        stored: DType,
+        target: DType,
+        device: Device,
+    ) -> Result<Self> {
+        Self::new(ffi::load_bytes(
+            bytes,
+            shape,
+            stored,
+            target,
+            device.into(),
+        )?)
     }
     pub fn sizes(&self) -> Result<Vec<i64>> {
         Ok(ffi::sizes(&self.0)?)
@@ -192,8 +302,8 @@ impl AtenTensor {
     pub fn view(&self, shape: &[i64], strides: &[i64], offset: i64) -> Result<Self> {
         Self::new(ffi::view(&self.0, shape, strides, offset)?)
     }
-    pub fn cast(&self, dtype: DType) -> Result<Self> {
-        Self::new(ffi::cast(&self.0, dtype)?)
+    pub fn to(&self, device: Device, dtype: DType) -> Result<Self> {
+        Self::new(ffi::to(&self.0, device.into(), dtype)?)
     }
     pub fn binary(&self, op: Binary, y: &Self) -> Result<Self> {
         Self::new(ffi::binary(op, &self.0, &y.0)?)

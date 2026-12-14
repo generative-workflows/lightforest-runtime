@@ -20,6 +20,30 @@ fn program_with_fixtures() -> Program {
 }
 
 #[test]
+fn devices_and_transfers() {
+    let program = program_with_fixtures();
+    program.execute(include_str!("luau/device.luau")).unwrap();
+}
+
+#[test]
+fn cuda_attention() {
+    let program = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
+    program
+        .execute(
+            r#"
+        local device = require("@std/device")
+        if not device.isAvailable("cuda") then return end
+        local tensor = require("@std/tensor")
+        local gpu = device.current("cuda")
+        local heads = tensor.ones({1, 1, 2, 2}, "f32", gpu)
+        assert(tensor.scaled_dot_product_attention(heads, heads, heads).device == gpu)
+        require("@std/cuda").synchronize(gpu)
+    "#,
+        )
+        .unwrap();
+}
+
+#[test]
 fn tensor_indexing() {
     let program = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
     program.execute(include_str!("luau/indexing.luau")).unwrap();

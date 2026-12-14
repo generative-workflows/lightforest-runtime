@@ -24,8 +24,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
     let module = lua.create_table()?;
     module.set(
         "map",
-        lua.create_function(|lua, (path, device): (String, String)| {
-            let device = Device::parse(&device).map_err(Error::external)?;
+        lua.create_function(|lua, (path, device): (String, Device)| {
             Weights::map(open(lua, path)?, device).map_err(Error::external)
         })?,
     )?;

@@ -5,6 +5,8 @@
 #include <memory>
 
 namespace lightforest {
+struct Placement;
+struct CudaProperties;
 enum class Init : uint8_t;
 enum class DType : uint8_t;
 enum class Binary : uint8_t;
@@ -16,17 +18,22 @@ using Handle = at::Tensor;
 using Tensor = std::unique_ptr<Handle>;
 using Shape = rust::Slice<const int64_t>;
 
-Tensor create(Init, Shape, DType);
-Tensor arange(double, double, double, DType);
+uint8_t cuda_count();
+uint8_t cuda_current();
+CudaProperties cuda_properties(uint8_t);
+void cuda_synchronize(uint8_t);
+Placement device(const Handle&);
+Tensor create(Init, Shape, DType, Placement);
+Tensor arange(double, double, double, DType, Placement);
 DType dtype(const Handle&);
-Tensor from_values(rust::Slice<const double>, DType);
-Tensor load_bytes(rust::Slice<const uint8_t>, Shape, DType, DType);
+Tensor from_values(rust::Slice<const double>, DType, Placement);
+Tensor load_bytes(rust::Slice<const uint8_t>, Shape, DType, DType, Placement);
 rust::Vec<int64_t> sizes(const Handle&);
 rust::Vec<int64_t> strides(const Handle&);
 int64_t offset(const Handle&);
 bool aliases(const Handle&, const Handle&);
 Tensor view(const Handle&, Shape, Shape, int64_t);
-Tensor cast(const Handle&, DType);
+Tensor to(const Handle&, Placement, DType);
 Tensor binary(Binary, const Handle&, const Handle&);
 Tensor linear(const Handle&, const Handle&);
 Tensor linear_bias(const Handle&, const Handle&, const Handle&);

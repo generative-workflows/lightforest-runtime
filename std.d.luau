@@ -1,6 +1,13 @@
 -- Public userdata supplied by the runtime. Names match Luau's typeof tags.
+declare extern type Device with
+    read type: "cpu" | "cuda"
+    read index: number?
+    read name: string
+end
+
+export type NativeDevice = Device
 export type TensorDType = "f32" | "f16" | "bf16" | "f64" | "i64" | "i32" | "i8" | "u8" | "f8_e4m3"
-export type TensorOperand = Tensor | { read shape: {number}, read dtype: TensorDType?, read device: string }
+export type TensorOperand = Tensor | { read shape: {number}, read dtype: TensorDType?, read device: Device }
 
 export type TensorSpan = { read kind: "span", read first: number?, read last: number?, read step: number }
 export type TensorSelector = number | "all" | "ellipsis" | TensorSpan | TensorOperand
@@ -10,7 +17,10 @@ declare extern type Tensor with
     read shape: {number}
     read strides: {number}
     read dtype: TensorDType
-    read device: string
+    read device: Device
+    function to(self, device: Device | string, dtype: TensorDType?): Tensor
+    function cpu(self): Tensor
+    function cuda(self, index: number?): Tensor
     function reshape(self, shape: {number}): Tensor
     function permute(self, dims: {number}): Tensor
     function expand(self, shape: {number}): Tensor

@@ -102,15 +102,17 @@ autograd. Explicit dequantization allocates the entire requested output.
 
 The host's program context governs access to files. Each program also has
 an internal execution context for native computation, including residency
-acquisition and temporary storage. The CPU backend is synchronous.
+acquisition and temporary storage. CPU operations are synchronous. Dense CUDA
+operations use ATen's default stream on each GPU. The first operation on a
+mapped weight reads the file on CPU and transfers the data to its target
+device before use.
 
 - Binding and advisory prefetch require no reads of weight data.
 - An operation acquires an owned resident handle for every input it uses.
   Shallow ATen handles share storage and preserve graph history.
 - The initial cache keeps mapped data resident. Its lifetime is private to
   storage. Callers depend only on the acquired handle.
-- Future asynchronous implementations must retain inputs and workspace
-  through completion. Graph replay must establish residency, compatible
-  addresses and workspace lifetimes before submission.
+- ATen manages allocation lifetimes on the default stream. Host reads and
+  transfers to CPU wait for the data to become available.
 
-Eviction, asynchronous scheduling and graph capture remain future work.
+Eviction, custom streams and graph capture remain future work.

@@ -1,7 +1,9 @@
 //! The CPU implementation decodes only the output rows needed by each tile.
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::tensor::{AtenTensor, DType, ExecutionContext, Init, Tensor, execution::ResidentTensor};
+use crate::tensor::{
+    AtenTensor, DType, Device, ExecutionContext, Init, Tensor, execution::ResidentTensor,
+};
 
 pub struct Parts<'a> {
     pub data: &'a Tensor,
@@ -74,9 +76,9 @@ impl Parts<'_> {
         self.validate(shape)?;
         element_bytes(dtype)?;
         let inputs = self.acquire(ctx)?;
-        let mut result = AtenTensor::create(Init::Empty, shape, dtype)?;
+        let mut result = AtenTensor::create(Init::Empty, shape, dtype, Device::Cpu)?;
         inputs.decode(&mut result, 0)?;
-        Tensor::allocated(result, self.data.device())
+        Tensor::allocated(result)
     }
 
     pub fn linear(
@@ -116,25 +118,24 @@ impl Parts<'_> {
             }
         };
         if tile_rows == rows {
-            return Tensor::allocated(compute(0, rows)?, x.device());
+            return Tensor::allocated(compute(0, rows)?);
         }
         let mut output_shape = x.shape().to_vec();
         *output_shape.last_mut().context("expected a linear input")? = rows;
-        let mut result = AtenTensor::create(Init::Empty, &output_shape, dtype)?;
+        let mut result = AtenTensor::create(Init::Empty, &output_shape, dtype, Device::Cpu)?;
         let mut start = 0;
         while start < rows {
             let count = tile_rows.min(rows - start);
             result.copy_columns(start, &compute(start, count)?)?;
             start += count;
         }
-        Tensor::allocated(result, x.device())
+        Tensor::allocated(result)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tensor::Device;
 
     #[test]
     fn tiled_linear_handles_partial_tiles_bias_and_swizzled_scales() -> Result<()> {

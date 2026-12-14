@@ -5,7 +5,7 @@ mod storage;
 
 pub mod kernels;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 
 use aten::AtenTensor;
 use storage::Storage;
@@ -14,24 +14,10 @@ pub use aten::{Binary, DType, Init, Join, Partition, Reduction, Unary};
 pub use execution::ExecutionContext;
 pub use storage::Region;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Device {
     Cpu,
-}
-
-impl Device {
-    pub fn parse(name: &str) -> Result<Self> {
-        match name {
-            "cpu" => Ok(Self::Cpu),
-            _ => bail!("unsupported device {name}"),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cpu => "cpu",
-        }
-    }
+    Cuda(u8),
 }
 
 impl DType {
@@ -86,12 +72,12 @@ impl Tensor {
         self.device
     }
 
-    fn allocated(value: AtenTensor, device: Device) -> Result<Self> {
+    fn allocated(value: AtenTensor) -> Result<Self> {
         Ok(Self {
             shape: value.sizes()?,
             strides: value.strides()?,
             dtype: value.dtype()?,
-            device,
+            device: value.device()?,
             storage: Storage::Allocated(value),
         })
     }
@@ -149,6 +135,34 @@ mod tests {
             .unwrap()
             .values()
             .unwrap()
+    }
+
+    #[test]
+    fn cuda_computes_dense_results_and_materializes_weights_on_demand() -> Result<()> {
+        if Device::cuda_count()? == 0 {
+            return Ok(());
+        }
+        let gpu = Device::cuda(None)?;
+        let ctx = ExecutionContext::default();
+        let x = Tensor::from_values(&[1., 2., 3., 4.], DType::F32, gpu)?.reshape(&ctx, &[2, 2])?;
+        let y = x.binary(&ctx, Binary::Matmul, &x)?;
+        assert_eq!(y.device(), gpu);
+        assert_eq!(values(&y), [7., 10., 15., 22.]);
+        let cpu = y.to(&ctx, Device::Cpu, DType::BF16)?;
+        assert_eq!(cpu.device(), Device::Cpu);
+        assert_eq!(values(&cpu), [7., 10., 15., 22.]);
+        assert!(
+            x.binary(&ctx, Binary::Add, &cpu.cast(&ctx, DType::F32)?)
+                .is_err()
+        );
+
+        let file = Weights::map(File::open("tests/fixtures/tiny.safetensors")?, gpu)?;
+        let weight = file.tensor("norm.weight")?.rebind(DType::BF16)?;
+        assert_eq!(weight.device(), gpu);
+        assert!(!weight.storage.is_resident());
+        assert_eq!(ctx.acquire(&weight)?.device()?, gpu);
+        assert_eq!(values(&weight), [1., 1.]);
+        Ok(())
     }
 
     #[test]

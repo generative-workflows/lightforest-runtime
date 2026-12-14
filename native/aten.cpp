@@ -1,5 +1,9 @@
 #include "lightforest-runtime/src/tensor/aten.rs.h"
 #include <ATen/ATen.h>
+#include <ATen/DeviceAccelerator.h>
+#ifdef LIGHTFOREST_CUDA
+#include <ATen/cuda/CUDAContextLight.h>
+#endif
 #include <cstring>
 
 namespace lightforest {
@@ -37,33 +41,67 @@ static Tensor wrap(Handle value) {
     return std::make_unique<Handle>(std::move(value));
 }
 
-Tensor create(Init init, Shape shape, DType dtype) {
+uint8_t cuda_count() {
+    return at::accelerator::getAccelerator() == at::kCUDA ? at::accelerator::deviceCount() : 0;
+}
+
+uint8_t cuda_current() { return at::accelerator::getDeviceIndex(); }
+void cuda_synchronize(uint8_t index) { at::accelerator::synchronizeDevice(index); }
+
+CudaProperties cuda_properties(uint8_t index) {
+#ifdef LIGHTFOREST_CUDA
+    const auto* p = at::cuda::getDeviceProperties(index);
+    return {rust::String(p->name), p->totalGlobalMem, p->major, p->minor, p->multiProcessorCount};
+#else
+    throw std::runtime_error("CUDA is unavailable in this build");
+#endif
+}
+
+static at::Device as_device(Placement placement) {
+    switch (placement.kind) {
+        case DeviceKind::Cpu: return at::Device(at::kCPU);
+        case DeviceKind::Cuda:
+            TORCH_CHECK(placement.index < cuda_count(), "unavailable CUDA device");
+            return at::Device(at::kCUDA, placement.index);
+    }
+    throw std::invalid_argument("unknown device");
+}
+
+Placement device(const Handle& t) {
+    if (t.is_cpu()) return {DeviceKind::Cpu, 0};
+    TORCH_CHECK(t.is_cuda(), "unsupported tensor device");
+    return {DeviceKind::Cuda, static_cast<uint8_t>(t.get_device())};
+}
+
+Tensor create(Init init, Shape shape, DType dtype, Placement placement) {
     at::IntArrayRef dims(shape.data(), shape.size());
-    auto type = scalar(dtype);
+    auto options = at::TensorOptions().dtype(scalar(dtype)).device(as_device(placement));
     switch (init) {
-        case Init::Empty: return wrap(at::empty(dims, type));
-        case Init::Ones: return wrap(at::ones(dims, type));
-        case Init::Rand: return wrap(at::rand(dims, type));
-        case Init::Randn: return wrap(at::randn(dims, type));
-        case Init::Zeros: return wrap(at::zeros(dims, type));
+        case Init::Empty: return wrap(at::empty(dims, options));
+        case Init::Ones: return wrap(at::ones(dims, options));
+        case Init::Rand: return wrap(at::rand(dims, options));
+        case Init::Randn: return wrap(at::randn(dims, options));
+        case Init::Zeros: return wrap(at::zeros(dims, options));
     }
     throw std::invalid_argument("unknown initializer");
 }
 
-Tensor arange(double start, double end, double step, DType dtype) {
-    return wrap(at::arange(start, end, step, scalar(dtype)));
+Tensor arange(double start, double end, double step, DType dtype, Placement placement) {
+    auto options = at::TensorOptions().dtype(scalar(dtype)).device(as_device(placement));
+    return wrap(at::arange(start, end, step, options));
 }
 
-Tensor from_values(rust::Slice<const double> data, DType dtype) {
-    return wrap(at::tensor(at::ArrayRef<double>(data.data(), data.size()), at::kDouble).to(scalar(dtype)));
+Tensor from_values(rust::Slice<const double> data, DType dtype, Placement placement) {
+    auto t = at::tensor(at::ArrayRef<double>(data.data(), data.size()), at::kDouble);
+    return wrap(t.to(as_device(placement), scalar(dtype)));
 }
 
-Tensor load_bytes(rust::Slice<const uint8_t> data, Shape shape, DType stored, DType target) {
+Tensor load_bytes(rust::Slice<const uint8_t> data, Shape shape, DType stored, DType target, Placement placement) {
     // ATen owns the resident buffer, including any aliases saved for backward.
     auto t = at::empty(at::IntArrayRef(shape.data(), shape.size()), scalar(stored));
     TORCH_CHECK(t.nbytes() == data.size(), "invalid tensor byte length");
     if (!data.empty()) std::memcpy(t.data_ptr(), data.data(), data.size());
-    return wrap(t.to(scalar(target)));
+    return wrap(t.to(as_device(placement), scalar(target)));
 }
 
 template<class T>
@@ -77,11 +115,13 @@ static rust::Vec<T> copy_array(at::ArrayRef<T> input) {
 rust::Vec<int64_t> sizes(const Handle& t) { return copy_array(t.sizes()); }
 rust::Vec<int64_t> strides(const Handle& t) { return copy_array(t.strides()); }
 rust::Vec<double> values(const Handle& t) {
-    auto flat = t.to(at::kDouble).contiguous();
+    auto flat = t.to(at::Device(at::kCPU), at::kDouble).contiguous();
     return copy_array(at::ArrayRef<double>(flat.data_ptr<double>(), flat.numel()));
 }
 
-Tensor cast(const Handle& t, DType dtype) { return wrap(t.to(scalar(dtype))); }
+Tensor to(const Handle& t, Placement placement, DType dtype) {
+    return wrap(t.to(as_device(placement), scalar(dtype)));
+}
 Tensor binary(Binary op, const Handle& x, const Handle& y) {
     switch (op) {
         // Pointwise

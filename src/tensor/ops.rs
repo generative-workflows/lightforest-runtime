@@ -8,20 +8,24 @@ use super::{
 impl Tensor {
     // Construction
     pub fn arange(start: f64, end: f64, step: f64, dtype: DType, device: Device) -> Result<Self> {
-        Self::allocated(AtenTensor::arange(start, end, step, dtype)?, device)
+        Self::allocated(AtenTensor::arange(start, end, step, dtype, device)?)
     }
 
     pub fn create(init: Init, shape: &[i64], dtype: DType, device: Device) -> Result<Self> {
-        Self::allocated(AtenTensor::create(init, shape, dtype)?, device)
+        Self::allocated(AtenTensor::create(init, shape, dtype, device)?)
     }
 
     pub fn from_values(values: &[f64], dtype: DType, device: Device) -> Result<Self> {
-        Self::allocated(AtenTensor::from_values(values, dtype)?, device)
+        Self::allocated(AtenTensor::from_values(values, dtype, device)?)
     }
 
     // Storage
     pub fn cast(&self, ctx: &ExecutionContext, dtype: DType) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.cast(dtype)?, self.device)
+        self.to(ctx, self.device, dtype)
+    }
+
+    pub fn to(&self, ctx: &ExecutionContext, device: Device, dtype: DType) -> Result<Self> {
+        Self::allocated(ctx.acquire(self)?.to(device, dtype)?)
     }
 
     pub fn contiguous(&self, ctx: &ExecutionContext) -> Result<Self> {
@@ -29,7 +33,7 @@ impl Tensor {
     }
 
     pub fn duplicate(&self, ctx: &ExecutionContext) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.duplicate()?, self.device)
+        Self::allocated(ctx.acquire(self)?.duplicate()?)
     }
 
     // Indexing
@@ -39,10 +43,7 @@ impl Tensor {
             matches!(indices.dtype, DType::I64 | DType::I32),
             "expected integer indices"
         );
-        Self::allocated(
-            ctx.acquire(self)?.gather(d, &*ctx.acquire(indices)?)?,
-            self.device,
-        )
+        Self::allocated(ctx.acquire(self)?.gather(d, &*ctx.acquire(indices)?)?)
     }
 
     pub fn select(&self, ctx: &ExecutionContext, dim: i64, index: i64) -> Result<Self> {
@@ -117,19 +118,19 @@ impl Tensor {
     pub fn binary(&self, ctx: &ExecutionContext, op: Binary, other: &Self) -> Result<Self> {
         self.check_dtype(other)?;
         let value = ctx.acquire(self)?.binary(op, &*ctx.acquire(other)?)?;
-        Self::allocated(value, self.device)
+        Self::allocated(value)
     }
 
     pub fn clamp(&self, ctx: &ExecutionContext, low: f64, high: f64) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.clamp(low, high)?, self.device)
+        Self::allocated(ctx.acquire(self)?.clamp(low, high)?)
     }
 
     pub fn pow(&self, ctx: &ExecutionContext, exponent: f64) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.pow(exponent)?, self.device)
+        Self::allocated(ctx.acquire(self)?.pow(exponent)?)
     }
 
     pub fn unary(&self, ctx: &ExecutionContext, op: Unary) -> Result<Self> {
-        Self::allocated(ctx.acquire(self)?.unary(op)?, self.device)
+        Self::allocated(ctx.acquire(self)?.unary(op)?)
     }
 
     // Reductions
@@ -141,10 +142,7 @@ impl Tensor {
         keep: bool,
     ) -> Result<Self> {
         let dim = dim.map(|d| self.dimension(d)).transpose()?;
-        Self::allocated(
-            ctx.acquire(self)?.reduce(op, dim.as_slice(), keep)?,
-            self.device,
-        )
+        Self::allocated(ctx.acquire(self)?.reduce(op, dim.as_slice(), keep)?)
     }
 
     // Composition
@@ -163,7 +161,7 @@ impl Tensor {
             .map(|t| ctx.acquire(t))
             .collect::<Result<Vec<_>>>()?;
         let result = AtenTensor::join(op, values.iter().map(|t| &**t), dim)?;
-        Self::allocated(result, first.device)
+        Self::allocated(result)
     }
 
     pub fn partition(
@@ -185,7 +183,7 @@ impl Tensor {
     // Activations
     pub fn softmax(&self, ctx: &ExecutionContext, dim: i64) -> Result<Self> {
         let dim = self.dimension(dim)?;
-        Self::allocated(ctx.acquire(self)?.softmax(dim)?, self.device)
+        Self::allocated(ctx.acquire(self)?.softmax(dim)?)
     }
 
     // Layers
@@ -195,7 +193,6 @@ impl Tensor {
         Self::allocated(
             ctx.acquire(self)?
                 .attention(&*ctx.acquire(k)?, &*ctx.acquire(v)?)?,
-            self.device,
         )
     }
 
@@ -221,7 +218,7 @@ impl Tensor {
         } else {
             x.linear(&w)?
         };
-        Self::allocated(value, self.device)
+        Self::allocated(value)
     }
 
     pub fn rms_norm(&self, ctx: &ExecutionContext, weight: &Self, eps: f64) -> Result<Self> {
@@ -233,10 +230,7 @@ impl Tensor {
                 && self.shape.last() == weight.shape.first(),
             "invalid rmsNorm arguments"
         );
-        Self::allocated(
-            ctx.acquire(self)?.rms_norm(&*ctx.acquire(weight)?, eps)?,
-            self.device,
-        )
+        Self::allocated(ctx.acquire(self)?.rms_norm(&*ctx.acquire(weight)?, eps)?)
     }
 
     // Validation

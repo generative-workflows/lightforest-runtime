@@ -3,7 +3,6 @@ local indexing = require("@std/tensor/indexing")
 export type NativeTensor = Tensor
 export type DType = TensorDType
 export type Shape = {number}
-export type Device = string
 export type TensorLike = TensorOperand
 
 -- Handler names and representation-specific fields are dynamic at this boundary.

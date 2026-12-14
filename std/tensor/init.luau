@@ -1,3 +1,4 @@
+local devices = require("@std/device")
 local indexing = require("@std/tensor/indexing")
 local dispatch = require("@std/tensor/dispatch")
 
@@ -5,7 +6,8 @@ export type Tensor = dispatch.NativeTensor
 export type TensorLike = dispatch.TensorLike
 export type DType = dispatch.DType
 export type Shape = dispatch.Shape
-export type Device = dispatch.Device
+export type Device = devices.Device
+export type DeviceLike = devices.DeviceLike
 export type Selector = TensorSelector
 export type Span = TensorSpan
 export type Protocol<T> = {
@@ -15,15 +17,15 @@ export type Protocol<T> = {
 }
 
 type TensorList = {read [number]: TensorLike}
-type Factory = (Shape, DType, Device) -> Tensor
+type Factory = (Shape, DType, DeviceLike) -> Tensor
 type Unary = (Tensor) -> Tensor
 type Reduction = (Tensor, number?, boolean?) -> Tensor
 
 type Native = {
     -- Construction
-    arange: (number, number, number, DType, Device) -> Tensor,
+    arange: (number, number, number, DType, DeviceLike) -> Tensor,
     empty: Factory,
-    fromTable: ({number}, DType, Device) -> Tensor,
+    fromTable: ({number}, DType, DeviceLike) -> Tensor,
     ones: Factory,
     onesLike: Unary,
     rand: Factory,
@@ -88,22 +90,22 @@ local tensor = {
 -- Construction
 
 --[[ Creates a sequence from start up to, but excluding, stop. ]]
-function tensor.arange(start: number, stop: number, step: number, dtype: DType, device: Device): Tensor
+function tensor.arange(start: number, stop: number, step: number, dtype: DType, device: DeviceLike): Tensor
     return native.arange(start, stop, step, dtype, device)
 end
 
 --[[ Allocates a tensor with uninitialized elements. ]]
-function tensor.empty(shape: Shape, dtype: DType, device: Device): Tensor
+function tensor.empty(shape: Shape, dtype: DType, device: DeviceLike): Tensor
     return native.empty(shape, dtype, device)
 end
 
 --[[ Creates a one-dimensional tensor from the values in list order. ]]
-function tensor.fromTable(values: {number}, dtype: DType, device: Device): Tensor
+function tensor.fromTable(values: {number}, dtype: DType, device: DeviceLike): Tensor
     return native.fromTable(values, dtype, device)
 end
 
 --[[ Creates a tensor filled with ones. ]]
-function tensor.ones(shape: Shape, dtype: DType, device: Device): Tensor
+function tensor.ones(shape: Shape, dtype: DType, device: DeviceLike): Tensor
     return native.ones(shape, dtype, device)
 end
 
@@ -115,17 +117,17 @@ function tensor.onesLike(x: TensorLike): TensorLike
 end
 
 --[[ Samples uniformly from the interval [0, 1). ]]
-function tensor.rand(shape: Shape, dtype: DType, device: Device): Tensor
+function tensor.rand(shape: Shape, dtype: DType, device: DeviceLike): Tensor
     return native.rand(shape, dtype, device)
 end
 
 --[[ Samples from the standard normal distribution. ]]
-function tensor.randn(shape: Shape, dtype: DType, device: Device): Tensor
+function tensor.randn(shape: Shape, dtype: DType, device: DeviceLike): Tensor
     return native.randn(shape, dtype, device)
 end
 
 --[[ Creates a tensor filled with zeros. ]]
-function tensor.zeros(shape: Shape, dtype: DType, device: Device): Tensor
+function tensor.zeros(shape: Shape, dtype: DType, device: DeviceLike): Tensor
     return native.zeros(shape, dtype, device)
 end
 

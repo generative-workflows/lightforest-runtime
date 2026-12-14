@@ -1,3 +1,4 @@
+mod device;
 mod kernels;
 mod safetensors;
 mod tensor;
@@ -13,6 +14,8 @@ fn execution(lua: &Lua) -> Result<AppDataRef<'_, ExecutionContext>> {
 
 pub fn module(lua: &Lua, name: &str) -> Result<Option<Table>> {
     let module = match name {
+        "@std/cuda" => device::cuda(lua)?,
+        "@std/device" => device::module(lua)?,
         "@std/tensor" => tensor::module(lua)?,
         "@std/tensor/kernels/nvfp4" => kernels::nvfp4(lua)?,
         "@std/safetensors" => safetensors::module(lua)?,

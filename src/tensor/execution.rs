@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use anyhow::Result;
 
-use super::{AtenTensor, DType, Init, Tensor};
+use super::{AtenTensor, DType, Device, Init, Tensor};
 
 /// Per-program native execution state. CPU operations finish synchronously.
 pub struct ExecutionContext {
@@ -23,7 +23,7 @@ impl ExecutionContext {
     }
 
     pub fn prefetch(&self, _tensor: &Tensor) {
-        // CPU demand reads remain independent of this advisory hint.
+        // Demand reads remain independent of this advisory hint.
     }
 
     pub fn tile_rows(&self, row_bytes: i64) -> i64 {
@@ -31,7 +31,7 @@ impl ExecutionContext {
     }
 
     pub fn temporary(&self, shape: &[i64], dtype: DType) -> Result<AtenTensor> {
-        AtenTensor::create(Init::Empty, shape, dtype)
+        AtenTensor::create(Init::Empty, shape, dtype, Device::Cpu)
     }
 
     #[cfg(test)]
@@ -42,8 +42,8 @@ impl ExecutionContext {
     }
 }
 
-/// Owns an ATen reference independently of the storage cache. Async backends
-/// must extend this lifetime until submitted work has finished.
+/// Owns an ATen reference independently of the storage cache. ATen manages
+/// reuse of CUDA storage on the default stream.
 pub struct ResidentTensor(AtenTensor);
 
 impl Deref for ResidentTensor {

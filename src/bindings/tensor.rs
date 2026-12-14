@@ -15,17 +15,42 @@ fn operation(lua: &Lua, name: &str) -> Result<Function> {
     require.call::<Table>("@std/tensor")?.get(name)
 }
 
+fn transfer(
+    lua: &Lua,
+    source: AnyUserData,
+    device: Device,
+    target: Option<String>,
+) -> Result<AnyUserData> {
+    let t = source.borrow::<Tensor>()?;
+    let target = target.map(dtype).transpose()?.unwrap_or(t.dtype());
+    if t.device() == device && t.dtype() == target {
+        // A no-op transfer also preserves deferred file-backed weights.
+        return Ok(source.clone());
+    }
+    let value = t
+        .to(&*execution(lua)?, device, target)
+        .map_err(Error::external)?;
+    lua.create_userdata(value)
+}
+
 impl UserData for Tensor {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         fields.add_meta_field(MetaMethod::Type, "Tensor");
         fields.add_field_method_get("shape", |_, t| Ok(t.shape().to_vec()));
         fields.add_field_method_get("strides", |_, t| Ok(t.strides().to_vec()));
         fields.add_field_method_get("dtype", |_, t| Ok(t.dtype().name()));
-        fields.add_field_method_get("device", |_, t| Ok(t.device().name()));
+        fields.add_field_method_get("device", |_, t| Ok(t.device()));
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         // Storage
+        m.add_function("to", |lua, (t, device, dtype)| {
+            transfer(lua, t, device, dtype)
+        });
+        m.add_function("cpu", |lua, t| transfer(lua, t, Device::Cpu, None));
+        m.add_function("cuda", |lua, (t, index)| {
+            transfer(lua, t, Device::cuda(index).map_err(Error::external)?, None)
+        });
         m.add_method("clone", |lua, t, ()| {
             t.duplicate(&*execution(lua)?).map_err(Error::external)
         });
@@ -133,10 +158,6 @@ fn dtype(name: String) -> Result<DType> {
     DType::parse(&name).map_err(Error::external)
 }
 
-fn device(name: String) -> Result<Device> {
-    Device::parse(&name).map_err(Error::external)
-}
-
 pub fn module(lua: &Lua) -> Result<Table> {
     let native = lua.create_table()?;
 
@@ -155,8 +176,8 @@ fn construction(lua: &Lua, native: &Table) -> Result<()> {
     native.set(
         "arange",
         lua.create_function(
-            |_, (start, end, step, d, dev): (f64, f64, f64, String, String)| {
-                Tensor::arange(start, end, step, dtype(d)?, device(dev)?).map_err(Error::external)
+            |_, (start, end, step, d, dev): (f64, f64, f64, String, Device)| {
+                Tensor::arange(start, end, step, dtype(d)?, dev).map_err(Error::external)
             },
         )?,
     )?;
@@ -169,15 +190,15 @@ fn construction(lua: &Lua, native: &Table) -> Result<()> {
     ] {
         native.set(
             name,
-            lua.create_function(move |_, (shape, d, dev): (Vec<i64>, String, String)| {
-                Tensor::create(init, &shape, dtype(d)?, device(dev)?).map_err(Error::external)
+            lua.create_function(move |_, (shape, d, dev): (Vec<i64>, String, Device)| {
+                Tensor::create(init, &shape, dtype(d)?, dev).map_err(Error::external)
             })?,
         )?;
     }
     native.set(
         "fromTable",
-        lua.create_function(|_, (values, d, dev): (Vec<f64>, String, String)| {
-            Tensor::from_values(&values, dtype(d)?, device(dev)?).map_err(Error::external)
+        lua.create_function(|_, (values, d, dev): (Vec<f64>, String, Device)| {
+            Tensor::from_values(&values, dtype(d)?, dev).map_err(Error::external)
         })?,
     )?;
     register_unary(
