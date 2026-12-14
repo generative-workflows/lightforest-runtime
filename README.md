@@ -20,6 +20,9 @@ cargo test --locked
 `lfo-dist` uses `nvidia-smi` to select the first compatible LibTorch build in
 [dist/manifest.toml](dist/manifest.toml), falling back to CPU.
 
+The CUDA build bundles cuDNN and NVRTC. Running it requires a compatible
+NVIDIA driver.
+
 ```sh
 cargo run -p lfo-dist -- list
 cargo run -p lfo-dist -- detect

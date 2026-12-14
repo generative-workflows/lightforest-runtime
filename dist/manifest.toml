@@ -21,10 +21,44 @@ requires.cuda.compute_capability = { min = "7.5", max = "12.1" }
 url = "https://download.pytorch.org/libtorch/cu132/libtorch-shared-with-deps-2.15.0%2Bcu132.zip"
 sha256 = "37935f5f267e4dcc8ea388a5cb13d63e3fb8365357e5d8bf22a68d747e0ee50d"
 
+# Match torch 2.15.0+cu132. LibTorch already supplies the same builds of
+# libcudnn.so.9 and libnvrtc.so.13 with $ORIGIN lookup for their siblings.
+# https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.26.0.json
+[packages.cudnn-linux-cu132]
+version = "9.26.0.51"
+target = "x86_64-unknown-linux-gnu"
+series = "cu132"
+url = "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/linux-x86_64/cudnn-linux-x86_64-9.26.0.51_cuda13-archive.tar.xz"
+sha256 = "e62c9b4af62ea130765ea5b13244c05c9452edf1690072373d193d19766d9850"
+
+[packages.cudnn-linux-cu132.files]
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_adv.so.9.26.0" = "libtorch/lib/libcudnn_adv.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_cnn.so.9.26.0" = "libtorch/lib/libcudnn_cnn.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_engines_precompiled.so.9.26.0" = "libtorch/lib/libcudnn_engines_precompiled.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_engines_runtime_compiled.so.9.26.0" = "libtorch/lib/libcudnn_engines_runtime_compiled.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_engines_tensor_ir.so.9.26.0" = "libtorch/lib/libcudnn_engines_tensor_ir.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_ext.so.9.26.0" = "libtorch/lib/libcudnn_ext.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_graph.so.9.26.0" = "libtorch/lib/libcudnn_graph.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_heuristic.so.9.26.0" = "libtorch/lib/libcudnn_heuristic.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/lib/libcudnn_ops.so.9.26.0" = "libtorch/lib/libcudnn_ops.so.9"
+"cudnn-linux-x86_64-9.26.0.51_cuda13-archive/LICENSE" = "libtorch/licenses/cudnn/LICENSE"
+
+# https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.2.2.json
+[packages.nvrtc-linux-cu132]
+version = "13.2.86"
+target = "x86_64-unknown-linux-gnu"
+series = "cu132"
+url = "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/cuda_nvrtc-linux-x86_64-13.2.86-archive.tar.xz"
+sha256 = "6e0661e31a43c22ad030637adeb881822249ffb2a14a19691828f117f5ab2de9"
+
+[packages.nvrtc-linux-cu132.files]
+"cuda_nvrtc-linux-x86_64-13.2.86-archive/lib/libnvrtc-builtins.so.13.2.86" = "libtorch/lib/libnvrtc-builtins.so.13.2"
+"cuda_nvrtc-linux-x86_64-13.2.86-archive/LICENSE" = "libtorch/licenses/nvrtc/LICENSE"
+
 # NOTE: The first compatible distribution wins. Keep fallbacks last.
 [[distributions]]
 id = "linux-x64-cu132"
-packages = ["libtorch-linux-cu132"]
+packages = ["libtorch-linux-cu132", "cudnn-linux-cu132", "nvrtc-linux-cu132"]
 
 [[distributions]]
 id = "linux-x64-cpu"

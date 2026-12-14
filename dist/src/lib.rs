@@ -1,12 +1,14 @@
 use anyhow::{Context, Result, ensure};
+use lzma_rust2::XzReader;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Formatter};
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, BufReader, Read, Seek, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use tar::Archive;
 use target_lexicon::Triple;
 use tempfile::{NamedTempFile, tempdir_in};
 use zip::ZipArchive;
@@ -38,6 +40,9 @@ struct Package {
     requires: Requirements,
     url: String,
     sha256: String,
+    /// Exact archive paths mapped to installed paths for tar.xz packages.
+    #[serde(default)]
+    files: BTreeMap<PathBuf, PathBuf>,
 }
 
 #[derive(Default, Deserialize)]
@@ -133,6 +138,26 @@ impl Manifest {
                 ensure!(
                     self.0.series.contains_key(series),
                     "unknown series {series} for {name}"
+                );
+            }
+            ensure!(
+                package.url.ends_with(".tar.xz") == !package.files.is_empty(),
+                "only tar.xz packages require file mappings: {name}"
+            );
+            let mut destinations = BTreeSet::new();
+            for (source, destination) in &package.files {
+                for path in [source, destination] {
+                    ensure!(
+                        !path.as_os_str().is_empty()
+                            && path.components().all(|c| matches!(c, Component::Normal(_))),
+                        "invalid package path {}",
+                        path.display()
+                    );
+                }
+                ensure!(
+                    destinations.insert(destination),
+                    "duplicate destination {}",
+                    destination.display()
                 );
             }
             package.requires.validate()?;
@@ -268,7 +293,44 @@ impl Manifest {
 }
 
 impl Package {
-    fn checked_zip(&self, mut file: File) -> Result<ZipArchive<File>> {
+    // Only regular files explicitly named in the manifest are materialized.
+    // Mapping directly to the SONAME avoids following archive symlinks.
+    fn visit_tar(
+        &self,
+        file: File,
+        mut visit: impl FnMut(&Path, &mut dyn Read) -> Result<()>,
+    ) -> Result<()> {
+        let mut archive = Archive::new(XzReader::new(BufReader::new(file), true));
+        let mut found = BTreeSet::new();
+        for entry in archive.entries()? {
+            let mut entry = entry?;
+            let Some(destination) = self.files.get(entry.path()?.as_ref()) else {
+                continue;
+            };
+            ensure!(
+                entry.header().entry_type().is_file(),
+                "expected regular file for {}",
+                destination.display()
+            );
+            ensure!(
+                found.insert(destination),
+                "duplicate archive entry for {}",
+                destination.display()
+            );
+            visit(destination, &mut entry)
+                .with_context(|| format!("processing {}", destination.display()))?;
+        }
+        for (source, destination) in &self.files {
+            ensure!(
+                found.contains(destination),
+                "missing archive entry {}",
+                source.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn checked_file(&self, mut file: File) -> Result<File> {
         let mut hash = Sha256::new();
         io::copy(&mut file, &mut hash)?;
         let actual = format!("{:x}", hash.finalize());
@@ -279,13 +341,26 @@ impl Package {
             self.sha256
         );
         file.rewind()?;
+        Ok(file)
+    }
+
+    fn cache_path(&self, cache: &Path) -> PathBuf {
+        let extension = if self.files.is_empty() {
+            "zip"
+        } else {
+            "tar.xz"
+        };
+        cache.join(format!("{}.{extension}", self.sha256))
+    }
+
+    fn zip(&self, file: File) -> Result<ZipArchive<File>> {
         let archive = ZipArchive::new(file)?;
         ensure!(!archive.is_empty(), "empty archive for {}", self.url);
         Ok(archive)
     }
 
-    fn archive(&self, cache: &Path) -> Result<ZipArchive<File>> {
-        let path = cache.join(format!("{}.zip", self.sha256));
+    fn archive(&self, cache: &Path) -> Result<File> {
+        let path = self.cache_path(cache);
         if !path.exists() {
             let tmp = NamedTempFile::new_in(cache)?;
             let status = Command::new("curl")
@@ -304,11 +379,11 @@ impl Package {
                 .status()
                 .context("run curl to download package")?;
             ensure!(status.success(), "download failed for {}", self.url);
-            let zip = self.checked_zip(tmp.reopen()?)?;
+            let file = self.checked_file(tmp.reopen()?)?;
             tmp.persist(&path)?;
-            return Ok(zip);
+            return Ok(file);
         }
-        self.checked_zip(File::open(&path)?)
+        self.checked_file(File::open(&path)?)
             .with_context(|| format!("checking {}", path.display()))
     }
 }
@@ -317,7 +392,14 @@ impl Manifest {
     fn environment(&self, d: &Distribution) -> String {
         let mut hash = Sha256::new();
         for name in &d.packages {
-            hash.update(&self.0.packages[name].sha256);
+            let package = &self.0.packages[name];
+            hash.update(&package.sha256);
+            for (source, destination) in &package.files {
+                for path in [source, destination] {
+                    hash.update(path.as_os_str().as_encoded_bytes());
+                    hash.update([0]);
+                }
+            }
         }
         format!("{}-{:x}", d.id, hash.finalize())
     }
@@ -335,7 +417,17 @@ impl Manifest {
             let stage = tempdir_in(root)?;
             for key in &d.packages {
                 let package = &self.0.packages[key];
-                let mut zip = package.archive(&cache)?;
+                let file = package.archive(&cache)?;
+                if !package.files.is_empty() {
+                    package.visit_tar(file, |destination, input| {
+                        let path = stage.path().join(destination);
+                        fs::create_dir_all(path.parent().context("missing parent")?)?;
+                        io::copy(input, &mut File::create_new(path)?)?;
+                        Ok(())
+                    })?;
+                    continue;
+                }
+                let mut zip = package.zip(file)?;
                 for i in 0..zip.len() {
                     let mut entry = zip.by_index(i)?;
                     let file = stage
@@ -382,10 +474,25 @@ impl Manifest {
         let mut buffer = vec![0; 64 * 1024];
         for key in &d.packages {
             let package = &self.0.packages[key];
-            let archive = root.join("cache").join(format!("{}.zip", package.sha256));
-            let mut zip = package.checked_zip(
+            let archive = package.cache_path(&root.join("cache"));
+            let file = package.checked_file(
                 File::open(&archive).with_context(|| format!("opening {}", archive.display()))?,
             )?;
+            if !package.files.is_empty() {
+                package.visit_tar(file, |destination, input| {
+                    let mut expected = Sha256::new();
+                    io::copy(input, &mut expected)?;
+                    let mut actual = Sha256::new();
+                    io::copy(&mut File::open(env.join(destination))?, &mut actual)?;
+                    ensure!(
+                        actual.finalize() == expected.finalize(),
+                        "installed file changed"
+                    );
+                    Ok(())
+                })?;
+                continue;
+            }
+            let mut zip = package.zip(file)?;
             for i in 0..zip.len() {
                 let entry = zip.by_index_raw(i)?;
                 if entry.is_dir() {
@@ -461,6 +568,8 @@ impl Display for CudaDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lzma_rust2::{XzOptions, XzWriter};
+    use tar::{Builder, EntryType, Header};
     use tempfile::tempdir;
     use zip::{ZipWriter, write::SimpleFileOptions};
     const SAMPLE: &str = r#"
@@ -587,6 +696,67 @@ packages = ["cpu"]
         assert!(manifest.verify(root.path()).is_err());
         fs::write(&archive, "corrupt")?;
         assert!(manifest.install("cpu", root.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn mapped_tar_install_is_atomic_and_verified() -> Result<()> {
+        let root = tempdir()?;
+        let cache = root.path().join("cache");
+        fs::create_dir(&cache)?;
+        let mut tar = Builder::new(XzWriter::new(Vec::new(), XzOptions::default())?);
+        let mut header = Header::new_gnu();
+        header.set_size(4);
+        tar.append_data(&mut header, "pkg/lib.so.1.2", &b"abcd"[..])?;
+        header.set_size(0);
+        header.set_entry_type(EntryType::Symlink);
+        tar.append_link(&mut header, "pkg/lib.so", "../../outside")?;
+        let bytes = tar.into_inner()?.finish()?;
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        fs::write(cache.join(format!("{hash}.tar.xz")), bytes)?;
+        let source = SAMPLE
+            .replace("cpu.zip", "cpu.tar.xz")
+            .replace(&"b".repeat(64), &hash)
+            .replace(
+                "[[distributions]]\nid = \"gpu\"",
+                r#"[packages.cpu.files]
+"pkg/lib.so.1.2" = "libtorch/lib/lib.so.1"
+[[distributions]]
+id = "gpu""#,
+            );
+        let manifest = Manifest::parse(&source)?;
+        let env = manifest.install("cpu", root.path())?;
+        let installed = env.join("libtorch/lib/lib.so.1");
+        assert_eq!(fs::read(&installed)?, b"abcd");
+        assert!(!env.join("pkg").exists());
+        assert_eq!(manifest.verify(root.path())?, "cpu");
+        assert!(Manifest::parse(&source.replace("libtorch/lib", "../outside")).is_err());
+        for path in ["pkg/missing", "pkg/lib.so"] {
+            let changed = Manifest::parse(&source.replace("pkg/lib.so.1.2", path))?;
+            assert!(changed.install("cpu", root.path()).is_err());
+            assert_eq!(manifest.verify(root.path())?, "cpu");
+        }
+        // Two packages targeting the same file must not overwrite one another.
+        let duplicate = source
+            .replace("[packages.cpu]", "[packages.second]")
+            .replace("[packages.cpu.files]", "[packages.second.files]");
+        let second = duplicate
+            .split_once("[packages.second]")
+            .unwrap()
+            .1
+            .split_once("[[distributions]]")
+            .unwrap()
+            .0;
+        let collision = format!("{source}\n[packages.second]{second}")
+            .replace("packages = [\"cpu\"]", "packages = [\"cpu\", \"second\"]");
+        assert!(
+            Manifest::parse(&collision)?
+                .install("cpu", root.path())
+                .is_err()
+        );
+        assert_eq!(manifest.verify(root.path())?, "cpu");
+        fs::write(installed, b"edit")?;
+        assert!(manifest.verify(root.path()).is_err());
         Ok(())
     }
 

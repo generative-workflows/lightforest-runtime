@@ -7,9 +7,14 @@ edition = "2024"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 crc32fast = "1"
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "optimization"] }
+tar = { version = "0.4", default-features = false }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 target-lexicon = { version = "0.13", features = ["serde_support"] }
 tempfile = "3"
 toml = "1"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+lzma-rust2 = { version = "0.25", default-features = false, features = ["encoder"] }
