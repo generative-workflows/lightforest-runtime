@@ -1,0 +1,31 @@
+schema_version = 1
+
+[series.cu132]
+# Use the Linux CUDA 13.0 GA driver floor for CUDA 13.x minor compatibility.
+# https://docs.nvidia.com/cuda/archive/13.2.0/cuda-toolkit-release-notes/
+cuda.min_driver.linux = "580.65.06"
+
+[packages.libtorch-linux-cpu]
+version = "2.15.0"
+target = "x86_64-unknown-linux-gnu"
+url = "https://download.pytorch.org/libtorch/cpu/libtorch-shared-with-deps-2.15.0%2Bcpu.zip"
+sha256 = "f26d7550019005bac238fec4ae316b220b006cfcca29b40d7313c50f26875f60"
+
+[packages.libtorch-linux-cu132]
+version = "2.15.0"
+target = "x86_64-unknown-linux-gnu"
+series = "cu132"
+# Linux CUDA 13.2 ships Turing through Blackwell, including sm_120 + PTX.
+# https://github.com/pytorch/pytorch/blob/v2.15.0/RELEASE.md
+requires.cuda.compute_capability = { min = "7.5", max = "12.1" }
+url = "https://download.pytorch.org/libtorch/cu132/libtorch-shared-with-deps-2.15.0%2Bcu132.zip"
+sha256 = "37935f5f267e4dcc8ea388a5cb13d63e3fb8365357e5d8bf22a68d747e0ee50d"
+
+# NOTE: The first compatible distribution wins. Keep fallbacks last.
+[[distributions]]
+id = "linux-x64-cu132"
+packages = ["libtorch-linux-cu132"]
+
+[[distributions]]
+id = "linux-x64-cpu"
+packages = ["libtorch-linux-cpu"]
