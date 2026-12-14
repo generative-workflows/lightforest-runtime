@@ -488,13 +488,13 @@ end
 
 -- Layers
 
-local attention = dispatch.ternary("attention", function(q: Tensor, k: Tensor, v: Tensor?, options: {}?)
+local scaled_dot_product_attention = dispatch.ternary("scaled_dot_product_attention", function(q: Tensor, k: Tensor, v: Tensor?, options: {}?)
     return native.attention(q, k, assert(v), options)
 end)
 
 --[[ Computes scaled dot-product attention. The native implementation accepts only empty or omitted options. ]]
-function tensor.attention(q: TensorLike, k: TensorLike, v: TensorLike, options: {}?): TensorLike
-    return attention(q, k, v, options)
+function tensor.scaled_dot_product_attention(q: TensorLike, k: TensorLike, v: TensorLike, options: {}?): TensorLike
+    return scaled_dot_product_attention(q, k, v, options)
 end
 
 local linear = dispatch.ternary("linear", native.linear)

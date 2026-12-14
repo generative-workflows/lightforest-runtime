@@ -19,7 +19,7 @@ local function block()
         local function heads(t: tensor.TensorLike)
             return tensor.transpose(tensor.reshape(t, {1, 2, 1, 2}), 2, 3)
         end
-        h = tensor.attention(heads(self.q(h)), heads(self.k(h)), heads(self.v(h)))
+        h = tensor.scaled_dot_product_attention(heads(self.q(h)), heads(self.k(h)), heads(self.v(h)))
         x = tensor.add(x, self.proj(tensor.reshape(tensor.transpose(h, 2, 3), {1, 2, 2})))
         return tensor.add(x, self.down(tensor.gelu(self.up(self.norm2(x)))))
     end)
