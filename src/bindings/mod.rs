@@ -14,7 +14,7 @@ fn execution(lua: &Lua) -> Result<AppDataRef<'_, ExecutionContext>> {
 pub fn module(lua: &Lua, name: &str) -> Result<Option<Table>> {
     let module = match name {
         "@std/tensor" => tensor::module(lua)?,
-        "@std/tensor/kernels" => kernels::module(lua)?,
+        "@std/tensor/kernels/nvfp4" => kernels::nvfp4(lua)?,
         "@std/safetensors" => safetensors::module(lua)?,
         _ => return Ok(None),
     };

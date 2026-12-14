@@ -18,8 +18,7 @@ fn with_parts<R>(parts: &Table, apply: impl FnOnce(Parts<'_>) -> anyhow::Result<
     .map_err(Error::external)
 }
 
-pub fn module(lua: &Lua) -> Result<Table> {
-    let kernels = lua.create_table()?;
+pub fn nvfp4(lua: &Lua) -> Result<Table> {
     let fp4 = lua.create_table()?;
     fp4.set(
         "validate",
@@ -45,7 +44,5 @@ pub fn module(lua: &Lua) -> Result<Table> {
             })
         })?,
     )?;
-    fp4.set_readonly(true);
-    kernels.set("nvfp4", fp4)?;
-    Ok(kernels)
+    Ok(fp4)
 }

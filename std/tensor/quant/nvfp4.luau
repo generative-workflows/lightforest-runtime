@@ -1,7 +1,7 @@
 local tensor = require("@std/tensor")
-local kernelLibrary = require("@std/tensor/kernels")
-local kernels = kernelLibrary.nvfp4
-export type Parts = kernelLibrary.NVFP4Parts
+local kernels = require("@std/tensor/kernels/nvfp4")
+
+export type Parts = kernels.Parts
 export type Weight = {
     read [number | {read [number]: tensor.Selector}]: tensor.TensorLike,
     shape: tensor.Shape,

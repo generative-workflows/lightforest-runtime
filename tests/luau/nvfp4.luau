@@ -31,7 +31,7 @@ local dense = getmetatable(weight).__tensor.dequantize(weight)
 assert(typeof(dense) == "Tensor" and dense.dtype == "bf16")
 assert(tensor.gelu(dense).shape[2] == 16)
 
-local kernel = require("@std/tensor/kernels").nvfp4
+local kernel = require("@std/tensor/kernels/nvfp4")
 local input = tensor.fromTable(table.create(16, 1), "bf16", "cpu")
 local bias = tensor.zeros({1}, "bf16", "cpu")
 local linear = assert(kernel.linear)
