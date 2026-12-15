@@ -2,7 +2,7 @@ export type Request = {
     read method: string,
     read url: string,
     read headers: {[string]: string}?,
-    read body: string?,
+    read body: (string | buffer)?,
 }
 export type Response = HttpResponse
 

@@ -1,5 +1,6 @@
 use mlua::{
     Error, Lua, LuaString, MetaMethod, Result, Table, UserData, UserDataFields, UserDataMethods,
+    Value,
 };
 
 use crate::http::{Client, Request, Response};
@@ -34,9 +35,12 @@ fn request(input: Table) -> Result<Request> {
         method: input.raw_get("method")?,
         url: input.raw_get("url")?,
         headers,
-        body: input
-            .raw_get::<Option<LuaString>>("body")?
-            .map(|s| s.as_bytes().to_vec()),
+        body: match input.raw_get::<Value>("body")? {
+            Value::Nil => None,
+            Value::String(s) => Some(s.as_bytes().to_vec()),
+            Value::Buffer(b) => Some(b.to_vec()),
+            _ => return Err(Error::runtime("expected a string or buffer body")),
+        },
     })
 }
 

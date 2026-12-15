@@ -27,6 +27,15 @@ impl HttpPolicy for Policy {
 
 #[test]
 fn authenticated_request_uses_invocation_policy() {
+    check_authenticated_request("send");
+}
+
+#[test]
+fn request_snapshots_buffer_before_yielding() {
+    check_authenticated_request("sendBuffer");
+}
+
+fn check_authenticated_request(entrypoint: &str) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/models", server.local_addr().unwrap());
     let context = Context::new().http(Box::new(Policy {
@@ -38,17 +47,28 @@ fn authenticated_request_uses_invocation_policy() {
     let root = tempdir().unwrap();
     let script = r#"
         local http = require("@std/http")
-        local req = { method = "POST", url = "$URL", headers = { Accept = "text/plain" }, body = "a\0b" }
+        local task = require("@std/task")
+        local payload = "a\0\xff"
+        local req = { method = "POST", url = "$URL", headers = { Accept = "text/plain" }, body = payload }
         local function disabled()
             assert(not pcall(http.request, req))
         end
         disabled()
-        return { disabled = disabled, send = function()
-            local res = http.request(req)
-            assert(res.status == 201 and res.body == "a\0b")
+        local function check(res)
+            assert(res.status == 201 and res.body == payload)
             assert(res:header("X-Test") == "ok" and res:header("absent") == nil)
             assert(req.headers.Authorization == nil)
-        end }
+        end
+        return {
+            disabled = disabled,
+            send = function() check(http.request(req)) end,
+            sendBuffer = function()
+                req.body = buffer.fromstring(payload)
+                local upload = task.spawn(http.request, req)
+                buffer.fill(req.body, 0, 0)
+                check(task.join(upload))
+            end,
+        }
     "#;
     fs::write(root.path().join("init.luau"), script.replace("$URL", &url)).unwrap();
     let mut runtime = Runtime::new();
@@ -70,15 +90,15 @@ fn authenticated_request_uses_invocation_policy() {
         }
         let mut body = [0; 3];
         reader.read_exact(&mut body).unwrap();
-        assert_eq!(&body, b"a\0b");
+        assert_eq!(&body, b"a\0\xff");
         assert_eq!(lines[0], "POST /models HTTP/1.1");
         assert!(lines.iter().any(|line| line == "authorization: Bearer key"));
         assert!(lines.iter().any(|line| line == "accept: text/plain"));
         stream
-            .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 3\r\nX-Test: ok\r\n\r\na\0b")
+            .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 3\r\nX-Test: ok\r\n\r\na\0\xff")
             .unwrap();
     });
-    module.run(context, "send").unwrap();
+    module.run(context, entrypoint).unwrap();
     worker.join().unwrap();
     module.run(Context::new(), "disabled").unwrap();
 }
