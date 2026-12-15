@@ -1,13 +1,13 @@
 mod policy;
 
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url, redirect};
 use tokio::runtime::Handle;
-use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 pub use policy::{HttpAccess, HttpHeaders, HttpPolicy, Origin};
 
@@ -60,6 +60,7 @@ impl Pool {
     }
 }
 
+#[derive(Clone)]
 pub struct Client {
     executor: Handle,
     transport: reqwest::Client,
@@ -67,31 +68,15 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn submit(&self, request: Request) -> Pending {
-        let transport = self.transport.clone();
-        let policy = self.policy.clone();
-        let (send, result) = mpsc::channel();
-        let task = self.executor.spawn(async move {
-            let _ = send.send(dispatch(transport, policy.as_ref(), request).await);
-        });
-        Pending { task, result }
-    }
-}
-
-pub struct Pending {
-    task: JoinHandle<()>,
-    result: mpsc::Receiver<Result<Response>>,
-}
-
-impl Pending {
-    pub fn wait(self) -> Result<Response> {
-        self.result.recv().context("HTTP request cancelled")?
-    }
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        self.task.abort();
+    pub async fn request(self, request: Request, token: CancellationToken) -> Result<Response> {
+        self.executor
+            .spawn(async move {
+                token
+                    .run_until_cancelled(dispatch(self.transport, self.policy.as_ref(), request))
+                    .await
+                    .context("HTTP request cancelled")?
+            })
+            .await?
     }
 }
 

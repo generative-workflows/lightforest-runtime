@@ -18,6 +18,7 @@ mod program;
 mod resolver;
 mod runtime;
 mod safetensors;
+mod scheduler;
 mod tensor;
 
 pub use context::Context;

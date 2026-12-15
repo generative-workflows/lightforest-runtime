@@ -99,8 +99,8 @@ fn denied_and_conflicting_requests_never_reach_the_server() {
     let script = r#"
         local http = require("@std/http")
         local function reject(method, url, headers, reason)
-            local pending = http.requestAsync({ method = method, url = url, headers = headers })
-            local ok, err = pcall(function() return pending:wait() end)
+            local req = { method = method, url = url, headers = headers }
+            local ok, err = pcall(http.request, req)
             assert(not ok and string.find(tostring(err), reason, 1, true), tostring(err))
             assert(not string.find(tostring(err), "Bearer key", 1, true))
         end
@@ -187,4 +187,114 @@ fn async_requests_overlap_and_redirects_are_returned_to_luau() {
         .run(Context::new().http(Box::new(Anonymous)), "run")
         .unwrap();
     worker.join().unwrap();
+}
+
+// The second policy lookup synchronizes with the first, so every cancellation
+// is exercised with a real pending future and no network timing assumptions.
+struct PendingPolicy {
+    started: tokio::sync::Notify,
+    stopped: std::sync::mpsc::Sender<&'static str>,
+}
+
+struct Lookup<'a>(&'a PendingPolicy);
+
+impl Drop for Lookup<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.stopped.send("lookup");
+    }
+}
+
+impl Drop for PendingPolicy {
+    fn drop(&mut self) {
+        let _ = self.stopped.send("policy");
+    }
+}
+
+#[async_trait]
+impl HttpPolicy for PendingPolicy {
+    async fn access(&self, origin: &Origin) -> HttpAccess {
+        if origin.ascii_serialization() == "https://late.example" {
+            let _ = self.stopped.send("late");
+            return HttpAccess::Denied;
+        }
+        if origin.ascii_serialization() == "https://slow.example" {
+            let _lookup = Lookup(self);
+            self.started.notify_one();
+            std::future::pending().await
+        } else {
+            self.started.notified().await;
+            HttpAccess::Denied
+        }
+    }
+}
+
+#[test]
+fn cancellation_releases_pending_work_and_invocation_state() {
+    let root = tempdir().unwrap();
+    fs::write(
+        root.path().join("init.luau"),
+        r#"
+        local task = require("@std/task")
+        local http = require("@std/http")
+        local function start()
+            local request = task.spawn(http.request, {method = "GET", url = "https://slow.example"})
+            local waiter = task.spawn(task.join, request)
+            local ok, err = pcall(http.request, {method = "GET", url = "https://sync.example"})
+            assert(not ok and string.find(tostring(err), "denied", 1, true))
+            return request, waiter
+        end
+        return {
+            cancel = function()
+                local request, waiter = start()
+                task.cancel(request)
+                local ok, err = pcall(task.join, waiter)
+                assert(not ok and string.find(tostring(err), "cancelled", 1, true), tostring(err))
+                assert(task.join(task.spawn(function() return 42 end)) == 42)
+            end,
+            finish = function() start() end,
+            ready = function()
+                local suspended = task.spawn(function() coroutine.yield() end)
+                task.spawn(function()
+                    pcall(task.join, suspended)
+                    http.request({method = "GET", url = "https://late.example"})
+                end)
+                task.cancel(suspended)
+            end,
+            fail = function() start() error("root failed") end,
+        }
+    "#,
+    )
+    .unwrap();
+
+    let mut runtime = Runtime::new();
+    let (id, _) = runtime.add_module(root.path()).unwrap();
+    for entrypoint in ["ready", "cancel", "finish", "fail"] {
+        let (stopped, receiver) = std::sync::mpsc::channel();
+        let policy = PendingPolicy {
+            started: tokio::sync::Notify::new(),
+            stopped,
+        };
+        let result = runtime
+            .module(id)
+            .unwrap()
+            .run(Context::new().http(Box::new(policy)), entrypoint);
+        if entrypoint == "fail" {
+            assert!(result.unwrap_err().to_string().contains("root failed"));
+        } else {
+            result.unwrap();
+        }
+        for expected in if entrypoint == "ready" {
+            vec!["policy"]
+        } else {
+            vec!["lookup", "policy"]
+        } {
+            assert_eq!(
+                receiver
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap_or("timeout"),
+                expected,
+                "{entrypoint}"
+            );
+        }
+    }
 }

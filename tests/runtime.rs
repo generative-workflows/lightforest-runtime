@@ -69,3 +69,20 @@ fn source_symlinks_cannot_escape_the_module() {
     fs::write(dir.join("init.luau"), "return require('./escape')").unwrap();
     assert!(Runtime::new().add_module(dir).is_err());
 }
+
+#[test]
+fn entrypoints_and_tasks_are_yieldable_and_preserve_immediate_results() {
+    let root = tempdir().unwrap();
+    fs::write(
+        root.path().join("init.luau"),
+        include_str!("luau/task.luau"),
+    )
+    .unwrap();
+    let mut runtime = Runtime::new();
+    let (id, _) = runtime.add_module(root.path()).unwrap();
+    runtime
+        .module(id)
+        .unwrap()
+        .run(Context::new(), "run")
+        .unwrap();
+}

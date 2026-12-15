@@ -7,10 +7,12 @@ use mlua::{Function, Lua, Table, Value, chunk::ChunkMode};
 use crate::filesystem::FilesystemContext;
 use crate::http;
 use crate::module::Source;
+use crate::scheduler::Scheduler;
 use crate::{resolver, tensor::ExecutionContext};
 
 pub struct Program {
     lua: Lua,
+    scheduler: Scheduler,
     functions: BTreeMap<String, Function>,
 }
 
@@ -20,6 +22,7 @@ impl Program {
         lua.set_app_data(source.clone());
         lua.set_app_data(ExecutionContext::default());
         resolver::install(&lua)?;
+        let scheduler = Scheduler::install(&lua)?;
         lua.sandbox(true)?;
         let exports = lua
             .load(source.init()?)
@@ -33,7 +36,11 @@ impl Program {
             };
             functions.insert(name.to_str()?.to_owned(), function);
         }
-        Ok(Self { lua, functions })
+        Ok(Self {
+            lua,
+            scheduler,
+            functions,
+        })
     }
 
     pub fn names(&self) -> impl Iterator<Item = &String> {
@@ -54,6 +61,6 @@ impl Program {
         if let Some(client) = http {
             self.lua.set_app_data(client);
         }
-        Ok(function.call::<()>(())?)
+        Ok(self.scheduler.run(&self.lua, function)?)
     }
 }

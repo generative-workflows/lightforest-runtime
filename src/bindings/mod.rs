@@ -2,6 +2,7 @@ mod device;
 mod http;
 mod kernels;
 mod safetensors;
+mod task;
 mod tensor;
 
 use mlua::{AppDataRef, Error, Lua, Result, Table};
@@ -18,6 +19,7 @@ pub fn module(lua: &Lua, name: &str) -> Result<Option<Table>> {
         "@std/cuda" => device::cuda(lua)?,
         "@std/device" => device::module(lua)?,
         "@std/http" => http::module(lua)?,
+        "@std/task" => task::module(lua)?,
         "@std/tensor" => tensor::module(lua)?,
         "@std/tensor/kernels/nvfp4" => kernels::nvfp4(lua)?,
         "@std/safetensors" => safetensors::module(lua)?,

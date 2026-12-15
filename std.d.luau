@@ -56,6 +56,5 @@ declare extern type HttpResponse with
     function header(self, name: string): string?
 end
 
-declare extern type PendingRequest with
-    function wait(self): HttpResponse
+declare extern type Task with
 end

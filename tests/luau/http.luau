@@ -1,12 +1,13 @@
 local http = require("@std/http")
+local task = require("@std/task")
 
 local function run()
-    local first = http.requestAsync({ method = "GET", url = "$URL/one" })
-    local second = http.requestAsync({ method = "GET", url = "$URL/two" })
-    local response = second:wait()
+    local first = task.spawn(http.request, { method = "GET", url = "$URL/one" })
+    local second = task.spawn(http.request, { method = "GET", url = "$URL/two" })
+    local response = task.join(second)
     assert(response.status == 302 and response:header("location") == "/next")
-    assert(first:wait().status == 404)
-    assert(not pcall(function() first:wait() end))
+    assert(task.join(first).status == 404)
+    assert(not pcall(function() task.join(first) end))
 end
 
 return { run = run }

@@ -1,27 +1,21 @@
 export type Request = {
-    method: string,
-    url: string,
-    headers: {[string]: string}?,
-    body: string?,
+    read method: string,
+    read url: string,
+    read headers: {[string]: string}?,
+    read body: string?,
 }
 export type Response = HttpResponse
-export type Pending = PendingRequest
 
 type Native = {
-    submit: (request: Request) -> Pending,
+    request: (request: Request) -> Response,
 }
 
 local native: Native = ...
 local http = {}
 
---[[ Sends a request and waits for the response, including its body. ]]
+--[[ Yields the calling coroutine until the response and its body are available. ]]
 function http.request(request: Request): Response
-    return native.submit(request):wait()
-end
-
---[[ Starts a request immediately. Call wait() once to retrieve the response. ]]
-function http.requestAsync(request: Request): Pending
-    return native.submit(request)
+    return native.request(request)
 end
 
 return table.freeze(http)
