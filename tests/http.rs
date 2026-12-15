@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use lightforest_runtime::{Context, HttpAccess, HttpHeaders, HttpPolicy, Origin, Runtime};
@@ -142,6 +142,94 @@ struct Anonymous;
 impl HttpPolicy for Anonymous {
     async fn access(&self, _: &Origin) -> HttpAccess {
         HttpAccess::Anonymous
+    }
+}
+
+#[test]
+fn one_runtime_runs_same_and_different_modules_concurrently() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let root = tempdir().unwrap();
+    let mut runtime = Runtime::new();
+    let mut register = |entrypoint: &str| {
+        let dir = root.path().join(entrypoint);
+        fs::create_dir(&dir).unwrap();
+        let script = r#"
+            local http = require("@std/http")
+            local called = false
+            return { $ENTRY = function()
+                assert(not called)
+                called = true
+                local response = http.request({ method = "GET", url = "$URL/$ENTRY" })
+                assert(response.status == 200)
+            end }
+        "#;
+        fs::write(
+            dir.join("init.luau"),
+            script.replace("$ENTRY", entrypoint).replace("$URL", &url),
+        )
+        .unwrap();
+        runtime.add_module(dir).unwrap().0
+    };
+    let remote = register("generate");
+    let local = register("inference");
+    let remote = runtime.module(remote).unwrap();
+    let local = runtime.module(local).unwrap();
+    let context = || Context::new().http(Box::new(Anonymous));
+
+    thread::scope(|scope| {
+        let a = scope.spawn(|| remote.run(context(), "generate"));
+        let b = scope.spawn(|| remote.run(context(), "generate"));
+        let c = scope.spawn(|| local.run(context(), "inference"));
+
+        respond_when_all_arrive(
+            server,
+            &[
+                "GET /generate HTTP/1.1",
+                "GET /generate HTTP/1.1",
+                "GET /inference HTTP/1.1",
+            ],
+        );
+
+        a.join().unwrap().unwrap();
+        b.join().unwrap().unwrap();
+        c.join().unwrap().unwrap();
+    });
+}
+
+fn respond_when_all_arrive(server: TcpListener, expected: &[&str]) {
+    server.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut requests = Vec::new();
+    let mut streams = Vec::new();
+    while streams.len() < expected.len() {
+        let stream = match server.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "invocations did not overlap: {requests:?}"
+                );
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        requests.push(lines.next().unwrap().unwrap());
+        while !lines.next().unwrap().unwrap().is_empty() {}
+        streams.push(stream);
+    }
+    requests.sort();
+    assert_eq!(requests, expected);
+    for mut stream in streams {
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
     }
 }
 
