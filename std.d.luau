@@ -50,6 +50,9 @@ declare extern type Weights with
     function readBytes(self, name: string): buffer
 end
 
+declare extern type JsonNull with
+end
+
 declare extern type HttpResponse with
     read status: number
     read body: string

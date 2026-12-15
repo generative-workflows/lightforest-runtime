@@ -1,5 +1,6 @@
 mod device;
 mod http;
+mod json;
 mod kernels;
 mod safetensors;
 mod task;
@@ -19,6 +20,7 @@ pub fn module(lua: &Lua, name: &str) -> Result<Option<Table>> {
         "@std/cuda" => device::cuda(lua)?,
         "@std/device" => device::module(lua)?,
         "@std/http" => http::module(lua)?,
+        "@std/json" => json::module(lua)?,
         "@std/task" => task::module(lua)?,
         "@std/tensor" => tensor::module(lua)?,
         "@std/tensor/kernels/nvfp4" => kernels::nvfp4(lua)?,

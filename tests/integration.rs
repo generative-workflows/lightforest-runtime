@@ -20,6 +20,11 @@ fn fixtures() -> Context {
 }
 
 #[test]
+fn json() {
+    run(include_str!("luau/json.luau"), Context::new());
+}
+
+#[test]
 fn embedded_modules_and_tensor_operations() {
     run(include_str!("luau/tensor.luau"), Context::new());
 }
