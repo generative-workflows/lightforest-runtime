@@ -1,10 +1,17 @@
+mod context;
+mod filesystem;
+mod module;
+
+pub mod http;
+
 use anyhow::Result;
+use http::Pool;
 use once_cell::sync::OnceCell;
 use tokio::runtime::{Builder, Runtime as Executor};
 
-use crate::context::Context;
-use crate::http::Pool;
-use crate::module::{self, Module};
+pub use context::Context;
+pub use filesystem::FilesystemContext;
+pub use module::Module;
 
 struct Network {
     executor: Executor,

@@ -1,4 +1,4 @@
-use crate::{FilesystemContext, HttpPolicy};
+use super::{FilesystemContext, http::HttpPolicy};
 
 /// Capabilities granted to a single entrypoint call. No access by default.
 #[derive(Default)]

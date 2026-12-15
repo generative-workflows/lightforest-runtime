@@ -1,7 +1,8 @@
 use include_dir::{Dir, include_dir};
 use mlua::{Error, Function, Lua, Result, Table, Value, chunk::ChunkMode};
 
-use crate::{bindings, chunks::Chunks};
+use super::Chunks;
+use crate::stdlib;
 
 static STD: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/std");
 
@@ -96,7 +97,7 @@ fn resolve(lua: &Lua, name: &str, cache: &Table, loading: &Table) -> Result<Valu
         make_require(lua, base, cache.clone(), loading.clone())?,
     )?;
     let chunk = chunk.set_environment(env).set_name(name);
-    match bindings::module(lua, name)? {
+    match stdlib::module(lua, name)? {
         Some(native) => chunk.call(native),
         None => chunk.call(()),
     }

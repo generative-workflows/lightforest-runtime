@@ -3,8 +3,8 @@ use mlua::{
     Value,
 };
 
-use crate::http::{Client, Request, Response};
-use crate::scheduler;
+use crate::runtime::http::{Client, Request, Response};
+use crate::vm::scheduler;
 
 impl UserData for Response {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {

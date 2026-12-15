@@ -1,13 +1,19 @@
+mod chunks;
+mod resolver;
+
+pub mod scheduler;
+
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, bail};
 use mlua::{Function, Lua, Table, Value};
 
-use crate::chunks::Chunks;
-use crate::filesystem::FilesystemContext;
-use crate::http;
-use crate::scheduler::Scheduler;
-use crate::{resolver, tensor::ExecutionContext};
+use scheduler::Scheduler;
+
+use crate::runtime::{FilesystemContext, http};
+use crate::tensor::ExecutionContext;
+
+pub use chunks::Chunks;
 
 pub struct Program {
     lua: Lua,

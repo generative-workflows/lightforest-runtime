@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::chunks::Chunks;
-use crate::program::Program;
+use crate::vm::{Chunks, Program};
 
 /// An immutable snapshot of a Luau module. Clones share the same compiled code.
 #[derive(Clone)]
