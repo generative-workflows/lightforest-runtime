@@ -11,8 +11,8 @@ use mlua::{Function, Lua, Table, Value};
 
 use scheduler::Scheduler;
 
-use crate::runtime::{Executor, FilesystemContext, http};
-use crate::tensor::ExecutionContext;
+use crate::runtime::{Executor, FilesystemContext, Mode, http};
+use crate::stdlib;
 
 pub use chunks::Chunks;
 
@@ -23,10 +23,10 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn load(chunks: &Chunks) -> Result<Self> {
+    pub fn load(chunks: &Chunks, mode: Mode) -> Result<Self> {
         let lua = Lua::new();
-        lua.set_app_data(ExecutionContext::default());
-        resolver::install(&lua, chunks.clone())?;
+        stdlib::install_context(&lua, mode);
+        resolver::install(&lua, chunks.clone(), mode)?;
         let scheduler = Scheduler::install(&lua)?;
         lua.sandbox(true)?;
         let exports = chunks

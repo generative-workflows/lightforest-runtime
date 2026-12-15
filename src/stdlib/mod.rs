@@ -9,7 +9,24 @@ mod tensor;
 
 use mlua::{AppDataRef, Error, Lua, Result, Table};
 
+use crate::runtime::Mode;
 use crate::tensor::ExecutionContext;
+
+pub fn install_context(lua: &Lua, mode: Mode) {
+    if mode == Mode::Inference {
+        lua.set_app_data(ExecutionContext::default());
+    }
+}
+
+pub fn available(mode: Mode, library: &str) -> bool {
+    match library {
+        "file" | "http" | "json" | "task" => true,
+        "checkpoint" | "cuda" | "device" | "nn" | "safetensors" | "tensor" => {
+            mode == Mode::Inference
+        }
+        _ => false,
+    }
+}
 
 fn execution(lua: &Lua) -> Result<AppDataRef<'_, ExecutionContext>> {
     lua.app_data_ref()

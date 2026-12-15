@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use lightforest_runtime::{Context, Module, Runtime};
+use lightforest_runtime::{Context, Mode, Module, Runtime};
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -11,6 +11,6 @@ fn main() -> Result<()> {
     });
     let entrypoint = args.next().unwrap_or_else(|| "main".to_owned());
     let runtime = Runtime::new();
-    let module = Module::new(source)?;
+    let module = Module::new(source, Mode::Inference)?;
     runtime.run(&module, Context::new(), &entrypoint)
 }

@@ -15,7 +15,8 @@ return {
     disabled = disabled,
     mounted = function()
         assert(load("./nested")() == helper)
-        assert(load("./nested/child") == helper)
+        local ok, err = pcall(load, "./nested/child")
+        assert(not ok and string.find(tostring(err), "invalid module path: ../helper", 1, true))
         assert(not pcall(require, "fixtures.helper"))
         assert(not pcall(require, "std.tensor"))
         assert(not pcall(require, "@std/../fixtures/helper"))

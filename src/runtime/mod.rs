@@ -13,7 +13,7 @@ use tokio::runtime::{self, Builder, Handle};
 
 pub use context::Context;
 pub use filesystem::FilesystemContext;
-pub use module::Module;
+pub use module::{Mode, Module};
 
 /// Lazily shared by network requests and blocking file reads.
 #[derive(Default)]

@@ -27,3 +27,27 @@ Our torch/cuda interface is NOT designed to be **memory safe**.
 
 `lfo-dist` produces a portable distribution of libtorch and other libraries needed to run
 Lightforest locally.
+
+## Standard Library Mode
+
+The runtime exposes two modes, **Inference** and **Extension** mode. Each is given a different subset of the standard library.
+
+Inference scripts (which include both local and remote inference and API calls) are designed for
+portability and have limited access to the local machine.
+Extension hosts are designed to be long-lived and to have full access to the underlying machine.
+
+| Module | Inference | Extension |
+|---|:---:|:---:|
+| `@std/file` | ✓ | ✓ |
+| `@std/http` | ✓ | ✓ |
+| `@std/json` | ✓ | ✓ |
+| `@std/task` | ✓ | ✓ |
+| `@std/checkpoint` | ✓ | |
+| `@std/cuda` | ✓ | |
+| `@std/device` | ✓ | |
+| `@std/nn` | ✓ | |
+| `@std/safetensors` | ✓ | |
+| `@std/tensor` | ✓ | |
+
+Submodules follow their parent library's availability. In both modes, the host's
+HTTP policy controls which requests are allowed.

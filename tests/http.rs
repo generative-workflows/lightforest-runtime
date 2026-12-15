@@ -5,10 +5,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use lightforest_runtime::{Context, HttpAccess, HttpHeaders, HttpPolicy, Module, Origin, Runtime};
+use lightforest_runtime::{
+    Context, HttpAccess, HttpHeaders, HttpPolicy, Mode, Module, Origin, Runtime,
+};
 use tempfile::tempdir;
 use url::Url;
 
+#[derive(Clone)]
 struct Policy {
     origin: Origin,
     headers: HttpHeaders,
@@ -27,15 +30,17 @@ impl HttpPolicy for Policy {
 
 #[test]
 fn authenticated_request_uses_invocation_policy() {
-    check_authenticated_request("send");
+    for mode in [Mode::Inference, Mode::Extension] {
+        check_authenticated_request("send", mode);
+    }
 }
 
 #[test]
 fn request_snapshots_buffer_before_yielding() {
-    check_authenticated_request("sendBuffer");
+    check_authenticated_request("sendBuffer", Mode::Inference);
 }
 
-fn check_authenticated_request(entrypoint: &str) {
+fn check_authenticated_request(entrypoint: &str, mode: Mode) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/models", server.local_addr().unwrap());
     let context = Context::new().http(Box::new(Policy {
@@ -72,7 +77,7 @@ fn check_authenticated_request(entrypoint: &str) {
     "#;
     fs::write(root.path().join("init.luau"), script.replace("$URL", &url)).unwrap();
     let runtime = Runtime::new();
-    let module = Module::new(root.path()).unwrap();
+    let module = Module::new(root.path(), mode).unwrap();
     let worker = thread::spawn(move || {
         let (mut stream, _) = server.accept().unwrap();
         stream
@@ -140,10 +145,16 @@ fn denied_and_conflicting_requests_never_reach_the_server() {
     )
     .unwrap();
     let runtime = Runtime::new();
-    let module = Module::new(root.path()).unwrap();
-    runtime
-        .run(&module, Context::new().http(Box::new(policy)), "run")
-        .unwrap();
+    for mode in [Mode::Inference, Mode::Extension] {
+        let module = Module::new(root.path(), mode).unwrap();
+        runtime
+            .run(
+                &module,
+                Context::new().http(Box::new(policy.clone())),
+                "run",
+            )
+            .unwrap();
+    }
     for listener in [server, other] {
         listener.set_nonblocking(true).unwrap();
         assert_eq!(
@@ -186,7 +197,7 @@ fn one_runtime_runs_same_and_different_modules_concurrently() {
             script.replace("$ENTRY", entrypoint).replace("$URL", &url),
         )
         .unwrap();
-        Module::new(dir).unwrap()
+        Module::new(dir, Mode::Inference).unwrap()
     };
     let remote = compile("generate");
     let local = compile("inference");
@@ -256,7 +267,7 @@ fn async_requests_overlap_and_redirects_are_returned_to_luau() {
     let script = include_str!("luau/http.luau");
     fs::write(root.path().join("init.luau"), script.replace("$URL", &url)).unwrap();
     let runtime = Runtime::new();
-    let module = Module::new(root.path()).unwrap();
+    let module = Module::new(root.path(), Mode::Inference).unwrap();
     let worker = thread::spawn(move || {
         // Neither request can complete until both have reached the server.
         let mut connections = [server.accept().unwrap().0, server.accept().unwrap().0];
@@ -368,7 +379,7 @@ fn cancellation_releases_pending_work_and_invocation_state() {
     .unwrap();
 
     let runtime = Runtime::new();
-    let module = Module::new(root.path()).unwrap();
+    let module = Module::new(root.path(), Mode::Inference).unwrap();
     for entrypoint in ["ready", "cancel", "finish", "fail"] {
         let (stopped, receiver) = std::sync::mpsc::channel();
         let policy = PendingPolicy {
