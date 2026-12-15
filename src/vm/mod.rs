@@ -4,13 +4,14 @@ mod resolver;
 pub mod scheduler;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
 use mlua::{Function, Lua, Table, Value};
 
 use scheduler::Scheduler;
 
-use crate::runtime::{FilesystemContext, http};
+use crate::runtime::{Executor, FilesystemContext, http};
 use crate::tensor::ExecutionContext;
 
 pub use chunks::Chunks;
@@ -53,6 +54,7 @@ impl Program {
 
     pub fn run(
         self,
+        executor: Arc<Executor>,
         filesystem: FilesystemContext,
         http: Option<http::Client>,
         entrypoint: &str,
@@ -61,6 +63,7 @@ impl Program {
             .functions
             .get(entrypoint)
             .context("unknown entrypoint")?;
+        self.lua.set_app_data(executor);
         self.lua.set_app_data(filesystem);
         if let Some(client) = http {
             self.lua.set_app_data(client);
@@ -68,3 +71,6 @@ impl Program {
         Ok(self.scheduler.run(&self.lua, function)?)
     }
 }
+
+#[cfg(test)]
+mod tests;

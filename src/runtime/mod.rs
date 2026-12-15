@@ -4,35 +4,52 @@ mod module;
 
 pub mod http;
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use http::Pool;
 use once_cell::sync::OnceCell;
-use tokio::runtime::{Builder, Runtime as Executor};
+use tokio::runtime::{self, Builder, Handle};
 
 pub use context::Context;
 pub use filesystem::FilesystemContext;
 pub use module::Module;
 
-struct Network {
-    executor: Executor,
-    pool: Pool,
+/// Lazily shared by network requests and blocking file reads.
+#[derive(Default)]
+pub struct Executor(OnceCell<runtime::Runtime>);
+
+impl Executor {
+    #[cfg(test)]
+    pub fn with_runtime(runtime: runtime::Runtime) -> Self {
+        Self(OnceCell::with_value(runtime))
+    }
+
+    pub fn handle(&self) -> std::io::Result<&Handle> {
+        let runtime = self.0.get_or_try_init(|| {
+            Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+        })?;
+        Ok(runtime.handle())
+    }
 }
 
-impl Network {
-    fn new() -> Result<Self> {
-        let pool = Pool::new()?;
-        let executor = Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()?;
-        Ok(Self { executor, pool })
+impl Drop for Executor {
+    fn drop(&mut self) {
+        // An embedder may drop the runtime from inside another Tokio executor.
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
     }
 }
 
 /// Shared execution resources for independent module invocations.
 #[derive(Default)]
 pub struct Runtime {
-    network: OnceCell<Network>,
+    executor: Arc<Executor>,
+    pool: OnceCell<Pool>,
 }
 
 impl Runtime {
@@ -44,20 +61,11 @@ impl Runtime {
     pub fn run(&self, module: &Module, context: Context, entrypoint: &str) -> Result<()> {
         let program = module::instantiate(module)?;
         let http = if let Some(policy) = context.http {
-            let network = self.network.get_or_try_init(Network::new)?;
-            Some(network.pool.client(network.executor.handle(), policy))
+            let pool = self.pool.get_or_try_init(Pool::new)?;
+            Some(pool.client(self.executor.handle()?, policy))
         } else {
             None
         };
-        program.run(context.filesystem, http, entrypoint)
-    }
-}
-
-impl Drop for Runtime {
-    fn drop(&mut self) {
-        // An embedder may drop the runtime from inside another Tokio executor.
-        if let Some(network) = self.network.take() {
-            network.executor.shutdown_background();
-        }
+        program.run(self.executor.clone(), context.filesystem, http, entrypoint)
     }
 }

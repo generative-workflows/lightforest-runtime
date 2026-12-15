@@ -41,6 +41,16 @@ declare extern type Tensor with
     function __div(self, other: TensorOperand): Tensor
 end
 
+declare extern type File with
+    --[[ Returns the current file size in bytes. ]]
+    function len(self): number
+    --[[ Yields while reading from a zero-based byte offset (default 0). Reads
+    through EOF when length is omitted. An incomplete range raises an error. ]]
+    function read(self, offset: number?, length: number?): buffer
+end
+
+export type NativeFile = File
+
 -- File returned by @std/safetensors.map.
 declare extern type Weights with
     function keys(self): {string}

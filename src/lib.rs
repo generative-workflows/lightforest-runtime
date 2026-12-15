@@ -9,6 +9,7 @@
 //! # Ok::<(), anyhow::Error>(())
 //! ```
 
+mod file;
 mod runtime;
 mod safetensors;
 mod stdlib;
