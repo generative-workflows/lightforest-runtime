@@ -49,3 +49,13 @@ declare extern type Weights with
     function tensor(self, name: string): Tensor
     function readBytes(self, name: string): buffer
 end
+
+declare extern type HttpResponse with
+    read status: number
+    read body: string
+    function header(self, name: string): string?
+end
+
+declare extern type PendingRequest with
+    function wait(self): HttpResponse
+end

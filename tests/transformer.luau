@@ -29,7 +29,7 @@ local layers = { blocks = { block() }, norm = nn.rmsNorm(2) }
 local model = nn.module(layers, function(self: typeof(layers), x: tensor.TensorLike)
     return self.norm(self.blocks[1](x))
 end)
-local file = safetensors.map("fixtures/tiny.safetensors", "cpu")
+local file = safetensors.map("/fixtures/tiny.safetensors", "cpu")
 assert(typeof(file) == "Weights")
 assert(file:metadata().model == "tiny")
 assert(buffer.len(file:readBytes("norm.weight")) == 8)

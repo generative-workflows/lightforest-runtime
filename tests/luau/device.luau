@@ -31,7 +31,7 @@ assert(#devices == count + 1 and devices[1] == cpu)
 assert(device.isAvailable("cuda") == (count > 0))
 assert(not pcall(function() x:cuda(count) end))
 assert(not pcall(function() tensor.zeros({2}, "f32", `cuda:{count}`) end))
-assert(not pcall(function() safetensors.map("fixtures/tiny.safetensors", `cuda:{count}`) end))
+assert(not pcall(function() safetensors.map("/fixtures/tiny.safetensors", `cuda:{count}`) end))
 
 if count == 0 then
     assert(not pcall(function() device.current("cuda") end))
@@ -68,7 +68,7 @@ assert(tensor.ones({2}, "f32", gpu).device == gpu)
 assert(tensor.zerosLike(y).device == gpu)
 assert(tensor.indexSelect(y, 1, tensor.fromTable({2, 1}, "i64", gpu)).device == gpu)
 
-local file = safetensors.map("fixtures/tiny.safetensors", gpu)
+local file = safetensors.map("/fixtures/tiny.safetensors", gpu)
 local weight = file:tensor("norm.weight")
 assert(weight.device == gpu)
 assert(tensor.mul(weight, y).device == gpu)

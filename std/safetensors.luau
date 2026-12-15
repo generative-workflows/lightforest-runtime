@@ -9,7 +9,7 @@ type Native = {
 local native: Native = ...
 local safetensors = {}
 
---[[ Maps a safetensors file under the program root for use on the requested device. ]]
+--[[ Maps a safetensors file from a read-only mount for use on the requested device. ]]
 function safetensors.map(path: string, device: devices.DeviceLike): File
     return native.map(path, device)
 end

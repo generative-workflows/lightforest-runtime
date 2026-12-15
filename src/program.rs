@@ -1,67 +1,59 @@
-use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use cap_std::{ambient_authority, fs::Dir};
-use mlua::{Error, Lua, Result, chunk::ChunkMode};
+use anyhow::{Context as _, Result, bail};
+use mlua::{Function, Lua, Table, Value, chunk::ChunkMode};
 
+use crate::filesystem::FilesystemContext;
+use crate::http;
+use crate::module::Source;
 use crate::{resolver, tensor::ExecutionContext};
-
-#[derive(Default)]
-pub struct ProgramContextBuilder {
-    root: Option<PathBuf>,
-}
-
-impl ProgramContextBuilder {
-    pub fn root(mut self, root: impl Into<PathBuf>) -> Self {
-        self.root = Some(root.into());
-        self
-    }
-
-    pub fn build(self) -> Result<ProgramContext> {
-        let root = self
-            .root
-            .map(|path| Dir::open_ambient_dir(path, ambient_authority()))
-            .transpose()?;
-        Ok(ProgramContext { root })
-    }
-}
-
-pub struct ProgramContext {
-    root: Option<Dir>,
-}
-
-impl ProgramContext {
-    pub fn builder() -> ProgramContextBuilder {
-        ProgramContextBuilder::default()
-    }
-}
-
-pub fn open(lua: &Lua, path: impl AsRef<Path>) -> Result<File> {
-    let context = lua
-        .app_data_ref::<ProgramContext>()
-        .ok_or_else(|| Error::runtime("missing program context"))?;
-    let dir = context
-        .root
-        .as_ref()
-        .ok_or_else(|| Error::runtime("filesystem access disabled"))?;
-    Ok(dir.open(path)?.into_std())
-}
 
 pub struct Program {
     lua: Lua,
+    functions: BTreeMap<String, Function>,
 }
 
 impl Program {
-    pub fn new(context: ProgramContext) -> Result<Self> {
+    pub fn load(source: &Arc<Source>) -> Result<Self> {
         let lua = Lua::new();
-        lua.set_app_data(context);
+        lua.set_app_data(source.clone());
         lua.set_app_data(ExecutionContext::default());
         resolver::install(&lua)?;
         lua.sandbox(true)?;
-        Ok(Self { lua })
+        let exports = lua
+            .load(source.init()?)
+            .set_name("@init.luau")
+            .set_mode(ChunkMode::Text)
+            .call::<Table>(())?;
+        let mut functions = BTreeMap::new();
+        for pair in exports.pairs::<Value, Value>() {
+            let (Value::String(name), Value::Function(function)) = pair? else {
+                bail!("expected a table mapping entrypoint names to functions");
+            };
+            functions.insert(name.to_str()?.to_owned(), function);
+        }
+        Ok(Self { lua, functions })
     }
 
-    pub fn execute(&self, source: &str) -> Result<()> {
-        self.lua.load(source).set_mode(ChunkMode::Text).exec()
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.functions.keys()
+    }
+
+    pub fn run(
+        self,
+        filesystem: FilesystemContext,
+        http: Option<http::Client>,
+        entrypoint: &str,
+    ) -> Result<()> {
+        let function = self
+            .functions
+            .get(entrypoint)
+            .context("unknown entrypoint")?;
+        self.lua.set_app_data(filesystem);
+        if let Some(client) = http {
+            self.lua.set_app_data(client);
+        }
+        Ok(function.call::<()>(())?)
     }
 }

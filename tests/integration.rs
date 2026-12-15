@@ -1,121 +1,89 @@
-use std::path::Path;
+use std::fs;
 
-use lightforest_runtime::{Program, ProgramContext};
+use lightforest_runtime::{Context, FilesystemContext, Runtime};
+use tempfile::tempdir;
+
+fn run(source: &str, context: Context) {
+    let dir = tempdir().unwrap();
+    let init = format!("return {{ test = function()\n{source}\nend }}");
+    fs::write(dir.path().join("init.luau"), init).unwrap();
+    let mut runtime = Runtime::new();
+    let (id, _) = runtime.add_module(dir.path()).unwrap();
+    runtime.module(id).unwrap().run(context, "test").unwrap();
+}
+
+fn fixtures() -> Context {
+    let filesystem = FilesystemContext::new()
+        .mount("fixtures", "tests/fixtures")
+        .unwrap();
+    Context::new().filesystem(filesystem)
+}
 
 #[test]
 fn embedded_modules_and_tensor_operations() {
-    let program = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
-    program.execute(include_str!("luau/tensor.luau")).unwrap();
-    assert!(program.execute("require('./luau/tensor')").is_err());
-    assert!(
-        program
-            .execute("require('@std/safetensors').map('weights', 'cpu')")
-            .is_err()
-    );
-}
-
-fn program_with_fixtures() -> Program {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    Program::new(ProgramContext::builder().root(root).build().unwrap()).unwrap()
+    run(include_str!("luau/tensor.luau"), Context::new());
 }
 
 #[test]
 fn devices_and_transfers() {
-    let program = program_with_fixtures();
-    program.execute(include_str!("luau/device.luau")).unwrap();
+    run(include_str!("luau/device.luau"), fixtures());
 }
 
 #[test]
 fn cuda_attention() {
-    let program = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
-    program
-        .execute(
-            r#"
+    run(
+        r#"
         local device = require("@std/device")
         if not device.isAvailable("cuda") then return end
         local tensor = require("@std/tensor")
         local gpu = device.current("cuda")
         local heads = tensor.ones({1, 1, 2, 2}, "f32", gpu)
         assert(tensor.scaled_dot_product_attention(heads, heads, heads).device == gpu)
-        require("@std/cuda").synchronize(gpu)
     "#,
-        )
-        .unwrap();
-}
-
-#[test]
-fn tensor_indexing() {
-    let program = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
-    program.execute(include_str!("luau/indexing.luau")).unwrap();
-}
-
-#[test]
-fn nvfp4_quantization() {
-    let program = program_with_fixtures();
-    program.execute(include_str!("luau/nvfp4.luau")).unwrap();
-}
-
-#[test]
-fn transformer() {
-    let program = program_with_fixtures();
-    program.execute(include_str!("transformer.luau")).unwrap();
-}
-
-#[test]
-fn filesystem_modules_share_the_program_root() {
-    let program = program_with_fixtures();
-    program
-        .execute(
-            "local helper = require('./fixtures/helper')
-            assert(require('./fixtures/nested')() == helper)
-            assert(require('./fixtures/nested/child') == helper)
-            assert(not pcall(require, 'fixtures.helper'))
-            assert(not pcall(require, 'std.tensor'))
-            assert(not pcall(require, '@std/../fixtures/helper'))",
-        )
-        .unwrap();
-    assert!(program.execute("require('../escape')").is_err());
-    assert!(
-        program
-            .execute("require('@std/safetensors').map('../Cargo.toml', 'cpu')")
-            .is_err()
+        Context::new(),
     );
 }
 
 #[test]
-fn programs_have_independent_module_caches() {
-    let first = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
-    let second = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
-    first
-        .execute("require('@std/tensor').marker = true")
-        .unwrap();
-    first
-        .execute("assert(require('@std/tensor').marker)")
-        .unwrap();
-    second
-        .execute("assert(require('@std/tensor').marker == nil)")
-        .unwrap();
+fn tensor_indexing() {
+    run(include_str!("luau/indexing.luau"), Context::new());
+}
+
+#[test]
+fn nvfp4_quantization() {
+    run(include_str!("luau/nvfp4.luau"), fixtures());
+}
+
+#[test]
+fn transformer() {
+    run(include_str!("transformer.luau"), fixtures());
+}
+
+#[test]
+fn module_sources_and_invocation_mounts_are_independent() {
+    let mut runtime = Runtime::new();
+    let (id, _) = runtime.add_module("tests/fixtures").unwrap();
+    let module = runtime.module(id).unwrap();
+    module.run(fixtures(), "mounted").unwrap();
+    module.run(Context::new(), "disabled").unwrap();
 }
 
 #[test]
 fn custom_tensor_protocol() {
-    let program = Program::new(ProgramContext::builder().build().unwrap()).unwrap();
-    program.execute(include_str!("luau/protocol.luau")).unwrap();
+    run(include_str!("luau/protocol.luau"), Context::new());
 }
 
 #[test]
 fn mapped_tensor_can_dispatch_before_explicit_tensor_import() {
-    let program = program_with_fixtures();
-    program
-        .execute(
-            r#"
-        local file = require("@std/safetensors").map("fixtures/tiny.safetensors", "cpu")
+    run(
+        r#"
+        local file = require("@std/safetensors").map("/fixtures/tiny.safetensors", "cpu")
         local weight = file:tensor("norm.weight")
         local custom = setmetatable({ dtype = weight.dtype }, {
             __tensor = { dequantize = function() return weight end },
         })
         assert((weight + custom).shape[1] == 2)
     "#,
-        )
-        .unwrap();
+        fixtures(),
+    );
 }

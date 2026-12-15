@@ -4,7 +4,7 @@ local tensor = require("@std/tensor")
 local checkpoint = require("@std/checkpoint")
 local safetensors = require("@std/safetensors")
 
-local file = safetensors.map("fixtures/tiny.safetensors", "cpu")
+local file = safetensors.map("/fixtures/tiny.safetensors", "cpu")
 local weights = checkpoint.open(file)
 assert(#weights:keys() == 10 and not weights:has("packed.weight_scale"))
 local packed = weights:resolve("packed.weight", {1, 16}) :: nvfp4.NVFP4

@@ -1,4 +1,5 @@
 mod device;
+mod http;
 mod kernels;
 mod safetensors;
 mod tensor;
@@ -16,6 +17,7 @@ pub fn module(lua: &Lua, name: &str) -> Result<Option<Table>> {
     let module = match name {
         "@std/cuda" => device::cuda(lua)?,
         "@std/device" => device::module(lua)?,
+        "@std/http" => http::module(lua)?,
         "@std/tensor" => tensor::module(lua)?,
         "@std/tensor/kernels/nvfp4" => kernels::nvfp4(lua)?,
         "@std/safetensors" => safetensors::module(lua)?,

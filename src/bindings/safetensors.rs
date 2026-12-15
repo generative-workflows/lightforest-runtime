@@ -1,6 +1,6 @@
 use mlua::{Error, Lua, Result, Table, UserData, UserDataMethods};
 
-use crate::{program::open, safetensors::Weights, tensor::Device};
+use crate::{FilesystemContext, safetensors::Weights, tensor::Device};
 
 impl UserData for Weights {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
@@ -25,7 +25,11 @@ pub fn module(lua: &Lua) -> Result<Table> {
     module.set(
         "map",
         lua.create_function(|lua, (path, device): (String, Device)| {
-            Weights::map(open(lua, path)?, device).map_err(Error::external)
+            let file = lua
+                .app_data_ref::<FilesystemContext>()
+                .ok_or_else(|| Error::runtime("filesystem unavailable during initialization"))?
+                .open(&path)?;
+            Weights::map(file, device).map_err(Error::external)
         })?,
     )?;
     Ok(module)

@@ -1,9 +1,9 @@
-use std::io::{ErrorKind, Read};
+use std::sync::Arc;
 
 use include_dir::{Dir, include_dir};
 use mlua::{Error, Function, Lua, Result, Table, Value, chunk::ChunkMode};
 
-use crate::{bindings, program::open};
+use crate::{bindings, module::Source};
 
 static STD: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/std");
 
@@ -67,23 +67,17 @@ fn make_require(lua: &Lua, base: &str, cache: Table, loading: Table) -> Result<F
 }
 
 fn resolve(lua: &Lua, name: &str, cache: &Table, loading: &Table) -> Result<Value> {
-    let mut source = Vec::new();
+    let source;
     let bytes = if let Some(path) = name.strip_prefix("@std/") {
         STD.get_file(format!("{path}.luau"))
             .or_else(|| STD.get_file(format!("{path}/init.luau")))
             .ok_or_else(|| Error::runtime(format!("unknown standard module: {name}")))?
             .contents()
     } else {
-        let mut file = match open(lua, format!("{name}.luau")) {
-            Err(e)
-                if e.downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == ErrorKind::NotFound) =>
-            {
-                open(lua, format!("{name}/init.luau"))?
-            }
-            result => result?,
-        };
-        file.read_to_end(&mut source)?;
+        source = lua
+            .app_data_ref::<Arc<Source>>()
+            .ok_or_else(|| Error::runtime("missing module source"))?
+            .resolve(name)?;
         &source
     };
     let (base, _) = name
