@@ -1,4 +1,4 @@
--- Exercise dynamic resolution from the registered source root.
+-- Exercise dynamic resolution from the module source root.
 local load = require
 local helper = load("./helper")
 local safetensors = require("@std/safetensors")

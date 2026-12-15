@@ -1,15 +1,15 @@
 use std::fs;
 
-use lightforest_runtime::{Context, FilesystemContext, Runtime};
+use lightforest_runtime::{Context, FilesystemContext, Module, Runtime};
 use tempfile::tempdir;
 
 fn run(source: &str, context: Context) {
     let dir = tempdir().unwrap();
     let init = format!("return {{ test = function()\n{source}\nend }}");
     fs::write(dir.path().join("init.luau"), init).unwrap();
-    let mut runtime = Runtime::new();
-    let (id, _) = runtime.add_module(dir.path()).unwrap();
-    runtime.module(id).unwrap().run(context, "test").unwrap();
+    let runtime = Runtime::new();
+    let module = Module::new(dir.path()).unwrap();
+    runtime.run(&module, context, "test").unwrap();
 }
 
 fn fixtures() -> Context {
@@ -66,11 +66,10 @@ fn transformer() {
 
 #[test]
 fn module_sources_and_invocation_mounts_are_independent() {
-    let mut runtime = Runtime::new();
-    let (id, _) = runtime.add_module("tests/fixtures").unwrap();
-    let module = runtime.module(id).unwrap();
-    module.run(fixtures(), "mounted").unwrap();
-    module.run(Context::new(), "disabled").unwrap();
+    let runtime = Runtime::new();
+    let module = Module::new("tests/fixtures").unwrap();
+    runtime.run(&module, fixtures(), "mounted").unwrap();
+    runtime.run(&module, Context::new(), "disabled").unwrap();
 }
 
 #[test]

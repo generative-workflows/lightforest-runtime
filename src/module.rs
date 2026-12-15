@@ -1,26 +1,38 @@
-use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::sync::Arc;
 
-use cap_std::{ambient_authority, fs::Dir};
+use anyhow::Result;
 
-/// Sorted names discovered from the module's returned table.
-pub type Entrypoints = Vec<String>;
+use crate::chunks::Chunks;
+use crate::program::Program;
 
-pub struct Source(Dir);
+/// An immutable snapshot of a Luau module. Clones share the same compiled code.
+#[derive(Clone)]
+pub struct Module(Arc<ModuleInner>);
 
-impl Source {
-    pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        Ok(Self(Dir::open_ambient_dir(path, ambient_authority())?))
+struct ModuleInner {
+    chunks: Chunks,
+    entrypoints: Vec<String>,
+}
+
+impl Module {
+    /// Compile the directory's Luau files and evaluate init.luau in a fresh VM.
+    /// Build a replacement from the same path to pick up source changes.
+    pub fn new(path: impl AsRef<Path>) -> Result<Self> {
+        let chunks = Chunks::compile(path.as_ref())?;
+        let entrypoints = Program::load(&chunks)?.into_names();
+        Ok(Self(Arc::new(ModuleInner {
+            chunks,
+            entrypoints,
+        })))
     }
 
-    pub fn init(&self) -> io::Result<Vec<u8>> {
-        self.0.read("init.luau")
+    /// Sorted names exported by init.luau.
+    pub fn entrypoints(&self) -> &[String] {
+        &self.0.entrypoints
     }
+}
 
-    pub fn resolve(&self, name: &str) -> io::Result<Vec<u8>> {
-        match self.0.read(format!("{name}.luau")) {
-            Err(e) if e.kind() == ErrorKind::NotFound => self.0.read(format!("{name}/init.luau")),
-            result => result,
-        }
-    }
+pub fn instantiate(module: &Module) -> Result<Program> {
+    Program::load(&module.0.chunks)
 }

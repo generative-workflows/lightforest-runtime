@@ -1,13 +1,12 @@
-use std::sync::Arc;
-
 use include_dir::{Dir, include_dir};
 use mlua::{Error, Function, Lua, Result, Table, Value, chunk::ChunkMode};
 
-use crate::{bindings, module::Source};
+use crate::{bindings, chunks::Chunks};
 
 static STD: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/std");
 
-pub fn install(lua: &Lua) -> Result<()> {
+pub fn install(lua: &Lua, chunks: Chunks) -> Result<()> {
+    lua.set_app_data(chunks);
     let require = make_require(lua, ".", lua.create_table()?, lua.create_table()?)?;
     lua.set_named_registry_value("lightforest/require", &require)?;
     lua.globals().set("require", require)
@@ -67,18 +66,23 @@ fn make_require(lua: &Lua, base: &str, cache: Table, loading: Table) -> Result<F
 }
 
 fn resolve(lua: &Lua, name: &str, cache: &Table, loading: &Table) -> Result<Value> {
-    let source;
-    let bytes = if let Some(path) = name.strip_prefix("@std/") {
-        STD.get_file(format!("{path}.luau"))
+    let chunks;
+    let chunk = if let Some(path) = name.strip_prefix("@std/") {
+        let bytes = STD
+            .get_file(format!("{path}.luau"))
             .or_else(|| STD.get_file(format!("{path}/init.luau")))
             .ok_or_else(|| Error::runtime(format!("unknown standard module: {name}")))?
-            .contents()
+            .contents();
+        lua.load(bytes).set_mode(ChunkMode::Text)
     } else {
-        source = lua
-            .app_data_ref::<Arc<Source>>()
-            .ok_or_else(|| Error::runtime("missing module source"))?
-            .resolve(name)?;
-        &source
+        chunks = lua
+            .app_data_ref::<Chunks>()
+            .ok_or_else(|| Error::runtime("missing module chunks"))?
+            .clone();
+        chunks
+            .resolve(name)
+            .ok_or_else(|| Error::runtime(format!("unknown module: {name}")))?
+            .load(lua)
     };
     let (base, _) = name
         .rsplit_once('/')
@@ -91,11 +95,7 @@ fn resolve(lua: &Lua, name: &str, cache: &Table, loading: &Table) -> Result<Valu
         "require",
         make_require(lua, base, cache.clone(), loading.clone())?,
     )?;
-    let chunk = lua
-        .load(bytes)
-        .set_environment(env)
-        .set_name(name)
-        .set_mode(ChunkMode::Text);
+    let chunk = chunk.set_environment(env).set_name(name);
     match bindings::module(lua, name)? {
         Some(native) => chunk.call(native),
         None => chunk.call(()),

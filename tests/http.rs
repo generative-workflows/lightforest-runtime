@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use lightforest_runtime::{Context, HttpAccess, HttpHeaders, HttpPolicy, Origin, Runtime};
+use lightforest_runtime::{Context, HttpAccess, HttpHeaders, HttpPolicy, Module, Origin, Runtime};
 use tempfile::tempdir;
 use url::Url;
 
@@ -71,9 +71,8 @@ fn check_authenticated_request(entrypoint: &str) {
         }
     "#;
     fs::write(root.path().join("init.luau"), script.replace("$URL", &url)).unwrap();
-    let mut runtime = Runtime::new();
-    let (id, _) = runtime.add_module(root.path()).unwrap();
-    let module = runtime.module(id).unwrap();
+    let runtime = Runtime::new();
+    let module = Module::new(root.path()).unwrap();
     let worker = thread::spawn(move || {
         let (mut stream, _) = server.accept().unwrap();
         stream
@@ -98,9 +97,9 @@ fn check_authenticated_request(entrypoint: &str) {
             .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 3\r\nX-Test: ok\r\n\r\na\0\xff")
             .unwrap();
     });
-    module.run(context, entrypoint).unwrap();
+    runtime.run(&module, context, entrypoint).unwrap();
     worker.join().unwrap();
-    module.run(Context::new(), "disabled").unwrap();
+    runtime.run(&module, Context::new(), "disabled").unwrap();
 }
 
 #[test]
@@ -140,12 +139,10 @@ fn denied_and_conflicting_requests_never_reach_the_server() {
         script.replace("$URL", &url).replace("$DENIED", &denied),
     )
     .unwrap();
-    let mut runtime = Runtime::new();
-    let (id, _) = runtime.add_module(root.path()).unwrap();
+    let runtime = Runtime::new();
+    let module = Module::new(root.path()).unwrap();
     runtime
-        .module(id)
-        .unwrap()
-        .run(Context::new().http(Box::new(policy)), "run")
+        .run(&module, Context::new().http(Box::new(policy)), "run")
         .unwrap();
     for listener in [server, other] {
         listener.set_nonblocking(true).unwrap();
@@ -170,8 +167,8 @@ fn one_runtime_runs_same_and_different_modules_concurrently() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", server.local_addr().unwrap());
     let root = tempdir().unwrap();
-    let mut runtime = Runtime::new();
-    let mut register = |entrypoint: &str| {
+    let runtime = Runtime::new();
+    let compile = |entrypoint: &str| {
         let dir = root.path().join(entrypoint);
         fs::create_dir(&dir).unwrap();
         let script = r#"
@@ -189,18 +186,16 @@ fn one_runtime_runs_same_and_different_modules_concurrently() {
             script.replace("$ENTRY", entrypoint).replace("$URL", &url),
         )
         .unwrap();
-        runtime.add_module(dir).unwrap().0
+        Module::new(dir).unwrap()
     };
-    let remote = register("generate");
-    let local = register("inference");
-    let remote = runtime.module(remote).unwrap();
-    let local = runtime.module(local).unwrap();
+    let remote = compile("generate");
+    let local = compile("inference");
     let context = || Context::new().http(Box::new(Anonymous));
 
     thread::scope(|scope| {
-        let a = scope.spawn(|| remote.run(context(), "generate"));
-        let b = scope.spawn(|| remote.run(context(), "generate"));
-        let c = scope.spawn(|| local.run(context(), "inference"));
+        let a = scope.spawn(|| runtime.run(&remote, context(), "generate"));
+        let b = scope.spawn(|| runtime.run(&remote, context(), "generate"));
+        let c = scope.spawn(|| runtime.run(&local, context(), "inference"));
 
         respond_when_all_arrive(
             server,
@@ -260,8 +255,8 @@ fn async_requests_overlap_and_redirects_are_returned_to_luau() {
     let root = tempdir().unwrap();
     let script = include_str!("luau/http.luau");
     fs::write(root.path().join("init.luau"), script.replace("$URL", &url)).unwrap();
-    let mut runtime = Runtime::new();
-    let (id, _) = runtime.add_module(root.path()).unwrap();
+    let runtime = Runtime::new();
+    let module = Module::new(root.path()).unwrap();
     let worker = thread::spawn(move || {
         // Neither request can complete until both have reached the server.
         let mut connections = [server.accept().unwrap().0, server.accept().unwrap().0];
@@ -290,9 +285,7 @@ fn async_requests_overlap_and_redirects_are_returned_to_luau() {
         }
     });
     runtime
-        .module(id)
-        .unwrap()
-        .run(Context::new().http(Box::new(Anonymous)), "run")
+        .run(&module, Context::new().http(Box::new(Anonymous)), "run")
         .unwrap();
     worker.join().unwrap();
 }
@@ -374,18 +367,15 @@ fn cancellation_releases_pending_work_and_invocation_state() {
     )
     .unwrap();
 
-    let mut runtime = Runtime::new();
-    let (id, _) = runtime.add_module(root.path()).unwrap();
+    let runtime = Runtime::new();
+    let module = Module::new(root.path()).unwrap();
     for entrypoint in ["ready", "cancel", "finish", "fail"] {
         let (stopped, receiver) = std::sync::mpsc::channel();
         let policy = PendingPolicy {
             started: tokio::sync::Notify::new(),
             stopped,
         };
-        let result = runtime
-            .module(id)
-            .unwrap()
-            .run(Context::new().http(Box::new(policy)), entrypoint);
+        let result = runtime.run(&module, Context::new().http(Box::new(policy)), entrypoint);
         if entrypoint == "fail" {
             assert!(result.unwrap_err().to_string().contains("root failed"));
         } else {

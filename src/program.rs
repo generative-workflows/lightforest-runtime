@@ -1,12 +1,11 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
-use mlua::{Function, Lua, Table, Value, chunk::ChunkMode};
+use mlua::{Function, Lua, Table, Value};
 
+use crate::chunks::Chunks;
 use crate::filesystem::FilesystemContext;
 use crate::http;
-use crate::module::Source;
 use crate::scheduler::Scheduler;
 use crate::{resolver, tensor::ExecutionContext};
 
@@ -17,17 +16,16 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn load(source: &Arc<Source>) -> Result<Self> {
+    pub fn load(chunks: &Chunks) -> Result<Self> {
         let lua = Lua::new();
-        lua.set_app_data(source.clone());
         lua.set_app_data(ExecutionContext::default());
-        resolver::install(&lua)?;
+        resolver::install(&lua, chunks.clone())?;
         let scheduler = Scheduler::install(&lua)?;
         lua.sandbox(true)?;
-        let exports = lua
-            .load(source.init()?)
+        let exports = chunks
+            .init()
+            .load(&lua)
             .set_name("@init.luau")
-            .set_mode(ChunkMode::Text)
             .call::<Table>(())?;
         let mut functions = BTreeMap::new();
         for pair in exports.pairs::<Value, Value>() {
@@ -43,8 +41,8 @@ impl Program {
         })
     }
 
-    pub fn names(&self) -> impl Iterator<Item = &String> {
-        self.functions.keys()
+    pub fn into_names(self) -> Vec<String> {
+        self.functions.into_keys().collect()
     }
 
     pub fn run(
