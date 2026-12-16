@@ -1,12 +1,16 @@
-//! Embed Lightforest modules in fresh Luau VMs.
+//! Compile Lightforest modules and instantiate independent Luau VMs.
 //!
 //! ```no_run
-//! use lightforest_runtime::{Capabilities, Runtime};
+//! use lightforest_runtime::{InstanceConfig, Runtime};
+//! # async fn example() -> anyhow::Result<()> {
 //!
 //! let runtime = Runtime::new();
 //! let module = runtime.load_module("./my_module")?;
-//! module.run(Capabilities::new(), "generate")?;
-//! # Ok::<(), anyhow::Error>(())
+//! let mut instance = module.instantiate(InstanceConfig::new())?;
+//! let generate = instance.exports().get("generate")?;
+//! let text = instance.call::<String>(generate, "hello").await?;
+//! # Ok(())
+//! # }
 //! ```
 
 mod native;
@@ -17,7 +21,10 @@ pub use mlua;
 pub use native::filesystem::{FilesystemAccess, FilesystemContext};
 pub use native::http::{HttpAccess, HttpHeaders, HttpPolicy, Origin};
 pub use native::process::{ProcessPolicy, ProcessRequest};
-pub use runtime::{CallContext, Capabilities, Library, Module, Runtime, RuntimeBuilder};
+pub use runtime::{
+    Capabilities, Instance, InstanceConfig, InstanceContext, Library, Module, Runtime,
+    RuntimeBuilder,
+};
 
 #[doc(hidden)]
 pub use runtime::embedded as __embedded;

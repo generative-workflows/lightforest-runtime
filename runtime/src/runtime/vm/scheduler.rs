@@ -1,9 +1,9 @@
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::pin::Pin;
+use std::rc::Rc;
 
-use futures_lite::future;
-use mlua::thread::{ThreadStatus, ThreadTriggers};
-use mlua::{Error, Function, Lua, MultiValue, Result, Thread};
+use mlua::{Error, Function, IntoLuaMulti, Lua, MultiValue, Result, Thread};
 use mlua_luau_scheduler::{Functions, LuaSchedulerExt, LuaSpawnExt, Scheduler as Driver, ThreadId};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -16,68 +16,106 @@ struct SchedulerState {
 }
 
 pub struct Scheduler {
-    driver: Driver,
-    functions: Functions,
+    driver: Rc<Driver>,
+    // The crate's run future owns the live executors. Keep it pinned across
+    // calls and only replace it after the scheduler drains naturally.
+    active: Option<Pin<Box<dyn Future<Output = ()>>>>,
+    root: CancellationToken,
+    calling: bool,
 }
 
 impl Scheduler {
-    /// Install coroutine.resume and wrap before the sandbox freezes the library.
-    /// Task operations stay disabled until the entrypoint starts.
-    pub fn install(lua: &Lua) -> Result<Self> {
+    pub fn install(lua: &Lua) -> Result<(Self, Functions)> {
         let driver = Driver::new(lua.clone());
-        // The embedder receives root errors and task.join propagates child errors.
         driver.remove_error_callback();
         let functions = Functions::new(lua.clone())?;
         functions.inject_compat(lua)?;
-        Ok(Self { driver, functions })
+        Ok((
+            Self {
+                driver: Rc::new(driver),
+                active: None,
+                root: CancellationToken::new(),
+                calling: false,
+            },
+            functions,
+        ))
     }
 
-    pub fn run(self, lua: &Lua, entrypoint: &Function) -> Result<()> {
-        let Self {
-            driver: scheduler,
-            functions,
-        } = self;
-        let thread = lua.create_thread(entrypoint.clone())?;
-        let root = scheduler.push_thread_front(&thread, ())?;
-        // The driver may poll several ready threads in a single tick. Do not
-        // resume a child between the root returning and the next exit check.
-        lua.set_thread_event_callback(ThreadTriggers::ON_RESUME, move |_, _| {
-            if matches!(
-                thread.status(),
-                ThreadStatus::Finished | ThreadStatus::Error
-            ) {
-                return Err(Error::runtime("invocation finished"));
-            }
-            Ok(())
-        });
-        let token = CancellationToken::new();
+    pub fn enable_tasks(&self, lua: &Lua, functions: Functions) {
         lua.set_app_data(SchedulerState {
-            root: token.clone(),
+            root: self.root.clone(),
             tasks: HashMap::new(),
             spawn: functions.spawn,
             cancel: functions.cancel,
         });
+    }
 
-        // The scheduler normally drains all tasks. Stop as soon as the root finishes,
-        // allowing run() to perform its own cleanup even on an entrypoint error.
-        let stop = async {
-            scheduler.wait_for_thread(root).await;
-            scheduler.set_exit_code(0);
-            future::pending().await
-        };
-        future::block_on(future::or(stop, scheduler.run()));
-        token.cancel();
-        lua.remove_thread_event_callback();
-        lua.remove_app_data::<SchedulerState>();
-        scheduler
-            .get_thread_result(root)
-            .ok_or_else(|| Error::runtime("entrypoint suspended without a pending operation"))??;
+    fn check(&self) -> Result<()> {
+        if self.calling {
+            return Err(Error::runtime("instance has an abandoned call"));
+        }
         Ok(())
+    }
+
+    pub async fn run_until_idle(&mut self) -> Result<()> {
+        self.check()?;
+        self.drain().await;
+        Ok(())
+    }
+
+    async fn drain(&mut self) {
+        self.active
+            .get_or_insert_with(|| {
+                let driver = self.driver.clone();
+                Box::pin(async move { driver.run().await })
+            })
+            .await;
+        self.active = None;
+    }
+
+    pub async fn call(
+        &mut self,
+        lua: &Lua,
+        function: Function,
+        args: impl IntoLuaMulti,
+    ) -> Result<MultiValue> {
+        self.check()?;
+        let owner = lua.weak();
+        if function.weak_lua() != &owner {
+            return Err(Error::runtime("function belongs to a different instance"));
+        }
+        let args = args.into_lua_multi(lua)?;
+        if args
+            .iter()
+            .any(|v| v.weak_lua().is_some_and(|vm| vm != &owner))
+        {
+            return Err(Error::runtime("argument belongs to a different instance"));
+        }
+        let thread = lua.create_thread(function)?;
+        let driver = self.driver.clone();
+        let id = driver.push_thread_front(thread.clone(), args)?;
+        // If this future is dropped, never allow another call to race it.
+        self.calling = true;
+        tokio::select! {
+            biased;
+            _ = driver.wait_for_thread(id) => {}
+            _ = self.drain() => {}
+        }
+        self.calling = false;
+        driver
+            .get_thread_result(id)
+            .ok_or_else(|| Error::runtime("function suspended without a pending operation"))?
+    }
+}
+
+impl Drop for Scheduler {
+    fn drop(&mut self) {
+        self.root.cancel();
     }
 }
 
 fn inactive() -> Error {
-    Error::runtime("tasks unavailable outside an invocation")
+    Error::runtime("tasks unavailable during initialization")
 }
 
 pub fn token(lua: &Lua) -> Result<CancellationToken> {
@@ -93,6 +131,17 @@ pub struct Task {
 }
 
 pub fn spawn(lua: &Lua, (function, args): (Function, MultiValue)) -> Result<Task> {
+    let owner = lua.weak();
+    if function.weak_lua() != &owner {
+        return Err(Error::runtime("function belongs to a different instance"));
+    }
+    let args = args.into_lua_multi(lua)?;
+    if args
+        .iter()
+        .any(|v| v.weak_lua().is_some_and(|vm| vm != &owner))
+    {
+        return Err(Error::runtime("argument belongs to a different instance"));
+    }
     let thread = lua.create_thread(function)?;
     let id = ThreadId::from(&thread);
     let (spawn, token) = {

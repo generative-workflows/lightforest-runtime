@@ -2,7 +2,7 @@ local process = require("@std/process")
 local task = require("@std/task")
 local io = require("@std/io")
 
--- Importing the library does not allow running commands during discovery.
+-- Importing the library does not allow running commands during initialization.
 local ok, err = pcall(function() process.run({"echo"}) end)
 assert(not ok and string.find(tostring(err), "unavailable during initialization", 1, true))
 

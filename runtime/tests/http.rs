@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -27,7 +29,7 @@ impl HttpPolicy for Policy {
 }
 
 #[test]
-fn authenticated_request_uses_invocation_policy() {
+fn authenticated_request_uses_instance_policy() {
     check_authenticated_request("send");
 }
 
@@ -98,9 +100,9 @@ fn check_authenticated_request(entrypoint: &str) {
             .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 3\r\nX-Test: ok\r\n\r\na\0\xff")
             .unwrap();
     });
-    module.run(context, entrypoint).unwrap();
+    common::call(&module, context, entrypoint).unwrap();
     worker.join().unwrap();
-    module.run(Capabilities::new(), "disabled").unwrap();
+    common::call(&module, Capabilities::new(), "disabled").unwrap();
 }
 
 #[test]
@@ -142,9 +144,7 @@ fn denied_and_conflicting_requests_never_reach_the_server() {
     .unwrap();
     let runtime = Runtime::new();
     let module = runtime.load_module(root.path()).unwrap();
-    module
-        .run(Capabilities::new().http(Box::new(policy)), "run")
-        .unwrap();
+    common::call(&module, Capabilities::new().http(Box::new(policy)), "run").unwrap();
     for listener in [server, other] {
         listener.set_nonblocking(true).unwrap();
         assert_eq!(
@@ -194,9 +194,9 @@ fn one_runtime_runs_same_and_different_modules_concurrently() {
     let context = || Capabilities::new().http(Box::new(Anonymous));
 
     thread::scope(|scope| {
-        let a = scope.spawn(|| remote.run(context(), "generate"));
-        let b = scope.spawn(|| remote.run(context(), "generate"));
-        let c = scope.spawn(|| local.run(context(), "inference"));
+        let a = scope.spawn(|| common::call(&remote, context(), "generate"));
+        let b = scope.spawn(|| common::call(&remote, context(), "generate"));
+        let c = scope.spawn(|| common::call(&local, context(), "inference"));
 
         respond_when_all_arrive(
             server,
@@ -285,9 +285,12 @@ fn async_requests_overlap_and_redirects_are_returned_to_luau() {
             .unwrap();
         }
     });
-    module
-        .run(Capabilities::new().http(Box::new(Anonymous)), "run")
-        .unwrap();
+    common::call(
+        &module,
+        Capabilities::new().http(Box::new(Anonymous)),
+        "run",
+    )
+    .unwrap();
     worker.join().unwrap();
 }
 
@@ -315,10 +318,6 @@ impl Drop for PendingPolicy {
 #[async_trait]
 impl HttpPolicy for PendingPolicy {
     async fn access(&self, origin: &Origin) -> HttpAccess {
-        if origin.ascii_serialization() == "https://late.example" {
-            let _ = self.stopped.send("late");
-            return HttpAccess::Denied;
-        }
         if origin.ascii_serialization() == "https://slow.example" {
             let _lookup = Lookup(self);
             self.started.notify_one();
@@ -331,7 +330,7 @@ impl HttpPolicy for PendingPolicy {
 }
 
 #[test]
-fn cancellation_releases_pending_work_and_invocation_state() {
+fn cancellation_and_teardown_release_pending_work_and_instance_state() {
     let root = tempdir().unwrap();
     fs::write(
         root.path().join("init.luau"),
@@ -354,14 +353,6 @@ fn cancellation_releases_pending_work_and_invocation_state() {
                 assert(task.join(task.spawn(function() return 42 end)) == 42)
             end,
             finish = function() start() end,
-            ready = function()
-                local suspended = task.spawn(function() coroutine.yield() end)
-                task.spawn(function()
-                    pcall(task.join, suspended)
-                    http.request({method = "GET", url = "https://late.example"})
-                end)
-                task.cancel(suspended)
-            end,
             fail = function() start() error("root failed") end,
         }
     "#,
@@ -370,23 +361,23 @@ fn cancellation_releases_pending_work_and_invocation_state() {
 
     let runtime = Runtime::new();
     let module = runtime.load_module(root.path()).unwrap();
-    for entrypoint in ["ready", "cancel", "finish", "fail"] {
+    for entrypoint in ["cancel", "finish", "fail"] {
         let (stopped, receiver) = std::sync::mpsc::channel();
         let policy = PendingPolicy {
             started: tokio::sync::Notify::new(),
             stopped,
         };
-        let result = module.run(Capabilities::new().http(Box::new(policy)), entrypoint);
+        let result = common::call(
+            &module,
+            Capabilities::new().http(Box::new(policy)),
+            entrypoint,
+        );
         if entrypoint == "fail" {
             assert!(result.unwrap_err().to_string().contains("root failed"));
         } else {
             result.unwrap();
         }
-        for expected in if entrypoint == "ready" {
-            vec!["policy"]
-        } else {
-            vec!["lookup", "policy"]
-        } {
+        for expected in ["lookup", "policy"] {
             assert_eq!(
                 receiver
                     .recv_timeout(Duration::from_secs(2))

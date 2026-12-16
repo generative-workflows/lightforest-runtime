@@ -41,7 +41,7 @@ impl Library {
         self
     }
 
-    /// Install VM-local state before module initialization, including discovery.
+    /// Install VM-local state before init.luau runs.
     pub fn initialize(
         mut self,
         init: impl Fn(&Lua) -> mlua::Result<()> + Send + Sync + 'static,

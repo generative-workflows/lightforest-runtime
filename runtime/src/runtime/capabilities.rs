@@ -7,7 +7,7 @@ use crate::native::filesystem::FilesystemContext;
 use crate::native::http::HttpPolicy;
 use crate::native::process::ProcessPolicy;
 
-/// Grants for one entrypoint call. No access by default.
+/// Grants for one VM instance. No access by default.
 #[derive(Default)]
 pub struct Capabilities {
     filesystem: FilesystemContext,
@@ -36,12 +36,12 @@ impl Capabilities {
     }
 }
 
-/// Resources available to trusted native bindings during an entrypoint call.
-pub struct CallContext {
+/// Resources available to trusted native bindings after instance initialization.
+pub struct InstanceContext {
     filesystem: Arc<FilesystemContext>,
 }
 
-impl CallContext {
+impl InstanceContext {
     /// Get the current filesystem. Unavailable during module initialization.
     pub fn filesystem(lua: &Lua) -> mlua::Result<Arc<FilesystemContext>> {
         lua.app_data_ref::<Self>()
@@ -52,7 +52,7 @@ impl CallContext {
 
 pub fn install(lua: &Lua, runtime: &Runtime, grants: Capabilities) -> anyhow::Result<()> {
     lua.set_app_data(runtime.0.executor.clone());
-    lua.set_app_data(CallContext {
+    lua.set_app_data(InstanceContext {
         filesystem: Arc::new(grants.filesystem),
     });
     if let Some(policy) = grants.http {

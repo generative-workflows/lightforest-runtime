@@ -1,62 +1,86 @@
 mod chunks;
+mod interrupt;
 mod library;
 mod resolver;
 
 pub mod scheduler;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::{Context as _, Result, bail};
-use mlua::{Function, Lua, Table, Value};
+use mlua::{FromLuaMulti, Function, InterruptHandle, IntoLuaMulti, Lua, Result, Table};
+use tokio::runtime::Handle;
 
+use interrupt::Interrupt;
 use scheduler::Scheduler;
 
 pub use chunks::Chunks;
 pub use library::{Libraries, Library, embedded};
 
-pub struct Program {
+pub struct Vm {
     lua: Lua,
     scheduler: Scheduler,
-    functions: BTreeMap<String, Function>,
+    exports: Table,
+    interrupt: Interrupt,
 }
 
-impl Program {
-    pub fn load(chunks: &Chunks, libraries: Arc<Libraries>) -> Result<Self> {
+impl Vm {
+    pub fn new(
+        chunks: &Chunks,
+        libraries: Arc<Libraries>,
+        limit: Option<(&Handle, Duration)>,
+    ) -> Result<Self> {
         let lua = Lua::new();
-        libraries.initialize(&lua)?;
+        // The scheduler enables JIT support in mlua. Interpret cached bytecode
+        // to avoid generating machine code for every new instance.
+        lua.enable_jit(false);
+        let interrupt = Interrupt::install(&lua, limit);
+        interrupt.enter(|| libraries.initialize(&lua))??;
         resolver::install(&lua, chunks.clone(), libraries)?;
-        let scheduler = Scheduler::install(&lua)?;
+        let (scheduler, functions) = Scheduler::install(&lua)?;
         lua.sandbox(true)?;
-        let exports = chunks
-            .init()
-            .load(&lua)
-            .set_name("@init.luau")
-            .call::<Table>(())?;
-        let mut functions = BTreeMap::new();
-        for pair in exports.pairs::<Value, Value>() {
-            let (Value::String(name), Value::Function(function)) = pair? else {
-                bail!("expected a table mapping entrypoint names to functions");
-            };
-            functions.insert(name.to_str()?.to_owned(), function);
-        }
+        let exports = interrupt.enter(|| {
+            chunks
+                .init()
+                .load(&lua)
+                .set_name("@init.luau")
+                .call::<Table>(())
+        })??;
+        interrupt.start_scheduling(&lua);
+        scheduler.enable_tasks(&lua, functions);
         Ok(Self {
             lua,
             scheduler,
-            functions,
+            exports,
+            interrupt,
         })
     }
 
-    pub fn into_names(self) -> Vec<String> {
-        self.functions.into_keys().collect()
+    pub fn lua(&self) -> &Lua {
+        &self.lua
     }
 
-    pub fn run(self, entrypoint: &str, install: impl FnOnce(&Lua) -> Result<()>) -> Result<()> {
-        let function = self
-            .functions
-            .get(entrypoint)
-            .context("unknown entrypoint")?;
-        install(&self.lua)?;
-        Ok(self.scheduler.run(&self.lua, function)?)
+    pub fn exports(&self) -> Table {
+        self.exports.clone()
+    }
+
+    pub fn interrupt_handle(&self) -> InterruptHandle {
+        self.interrupt.handle()
+    }
+
+    pub async fn run_until_idle(&mut self) -> Result<()> {
+        self.interrupt.drive(self.scheduler.run_until_idle()).await
+    }
+
+    pub async fn call<R: FromLuaMulti>(
+        &mut self,
+        function: Function,
+        args: impl IntoLuaMulti,
+    ) -> Result<R> {
+        let values = self
+            .interrupt
+            .drive(self.scheduler.call(&self.lua, function, args))
+            .await?;
+        self.lua.unpack_multi(values)
     }
 }

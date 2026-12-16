@@ -1,6 +1,8 @@
 use std::fs;
 
-use lightforest_runtime::{Capabilities, FilesystemAccess, FilesystemContext, Runtime};
+use lightforest_runtime::{
+    Capabilities, FilesystemAccess, FilesystemContext, InstanceConfig, Module, Runtime,
+};
 use tempfile::tempdir;
 
 fn runtime() -> Runtime {
@@ -10,13 +12,21 @@ fn runtime() -> Runtime {
         .unwrap()
 }
 
+fn call(module: &Module, grants: Capabilities, name: &str) {
+    let mut instance = module
+        .instantiate(InstanceConfig::new().capabilities(grants))
+        .unwrap();
+    let function = instance.exports().get(name).unwrap();
+    futures_lite::future::block_on(instance.call::<()>(function, ())).unwrap();
+}
+
 fn run(source: &str, context: Capabilities) {
     let dir = tempdir().unwrap();
     let init = format!("return {{ test = function()\n{source}\nend }}");
     fs::write(dir.path().join("init.luau"), init).unwrap();
     let runtime = runtime();
     let module = runtime.load_module(dir.path()).unwrap();
-    module.run(context, "test").unwrap();
+    call(&module, context, "test");
 }
 
 fn fixtures() -> Capabilities {
@@ -67,11 +77,11 @@ fn transformer() {
 }
 
 #[test]
-fn module_sources_and_invocation_mounts_are_independent() {
+fn module_sources_and_instance_mounts_are_independent() {
     let runtime = runtime();
     let module = runtime.load_module("tests/fixtures").unwrap();
-    module.run(fixtures(), "mounted").unwrap();
-    module.run(Capabilities::new(), "disabled").unwrap();
+    call(&module, fixtures(), "mounted");
+    call(&module, Capabilities::new(), "disabled");
 }
 
 #[test]
@@ -115,9 +125,6 @@ fn inference_imports_and_tensor_dispatch_follow_the_registered_namespace() {
         .library("ml", lightforest_inference::library())
         .build()
         .unwrap();
-    runtime
-        .load_module(dir.path())
-        .unwrap()
-        .run(fixtures(), "test")
-        .unwrap();
+    let module = runtime.load_module(dir.path()).unwrap();
+    call(&module, fixtures(), "test");
 }

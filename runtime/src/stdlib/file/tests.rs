@@ -7,7 +7,7 @@ use tempfile::{tempdir, tempfile};
 use tokio::runtime::Builder;
 
 use crate::native::filesystem::{File, OpenMode};
-use crate::runtime::{Capabilities, Executor, Library, Runtime};
+use crate::runtime::{Executor, InstanceConfig, Library, Runtime};
 
 fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {
     let fixtures = Library::new()
@@ -31,14 +31,16 @@ fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {
         ),
     )
     .unwrap();
-    Runtime::builder()
+    let mut instance = Runtime::builder()
         .library("test", fixtures)
         .build()
         .unwrap()
         .load_module(root.path())
         .unwrap()
-        .run(Capabilities::new(), "run")
+        .instantiate(InstanceConfig::new())
         .unwrap();
+    let run = instance.exports().get("run").unwrap();
+    futures_lite::future::block_on(instance.call::<()>(run, ())).unwrap();
 }
 
 fn sample() -> File {

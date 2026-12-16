@@ -1,53 +1,25 @@
+mod common;
+
 use std::fs;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use lightforest_runtime::{Capabilities, HttpAccess, HttpPolicy, Origin, Runtime};
+use lightforest_runtime::{Capabilities, HttpAccess, HttpPolicy, InstanceConfig, Origin, Runtime};
 use tempfile::tempdir;
 use tokio::sync::oneshot;
 
 #[test]
-fn discovery_and_calls_have_independent_vms() {
-    let root = tempdir().unwrap();
-    fs::write(
-        root.path().join("init.luau"),
-        r#"
-        local helper = require("./helper")
-        local function run()
-            assert(helper.called == nil)
-            helper.called = true
-            assert(require("./helper").called)
-        end
-        return { run = run, other = function() error("unexpected") end }
-    "#,
-    )
-    .unwrap();
-    fs::write(root.path().join("helper.luau"), "return {}").unwrap();
-    let module = Runtime::new().load_module(root.path()).unwrap();
-    assert_eq!(module.entrypoints(), ["other", "run"]);
-    module.run(Capabilities::new(), "run").unwrap();
-    module.run(Capabilities::new(), "run").unwrap();
-    assert!(module.run(Capabilities::new(), "missing").is_err());
-}
-
-#[test]
-fn modules_require_a_directory_and_named_functions() {
+fn modules_require_a_directory_and_instances_require_an_export_table() {
     let root = tempdir().unwrap();
     let init = root.path().join("init.luau");
-    assert!(Runtime::new().load_module(root.path()).is_err());
-    for body in [
-        "return 42",
-        "return { 1 }",
-        "return { function() end }",
-        "return { bad = true }",
-    ] {
-        fs::write(&init, body).unwrap();
-        assert!(Runtime::new().load_module(root.path()).is_err());
-    }
-    fs::write(&init, "return { ok = function() end }").unwrap();
-    assert!(Runtime::new().load_module(&init).is_err());
+    let runtime = Runtime::new();
+    assert!(runtime.load_module(root.path()).is_err());
+    fs::write(&init, "return 42").unwrap();
+    assert!(runtime.load_module(&init).is_err());
+    let module = runtime.load_module(root.path()).unwrap();
+    assert!(module.instantiate(InstanceConfig::new()).is_err());
 }
 
 #[test]
@@ -68,11 +40,16 @@ fn a_failed_rebuild_leaves_the_previous_snapshot_usable() {
     assert!(err.to_string().contains("unused.luau"), "{err}");
     fs::write(&unused, "return {}").unwrap();
     fs::write(&init, "error('initialization failed')").unwrap();
-    assert!(runtime.load_module(root.path()).is_err());
+    assert!(
+        runtime
+            .load_module(root.path())
+            .unwrap()
+            .instantiate(InstanceConfig::new())
+            .is_err()
+    );
 
     root.close().unwrap();
-    assert_eq!(module.entrypoints(), ["old"]);
-    module.run(Capabilities::new(), "old").unwrap();
+    common::call(&module, Capabilities::new(), "old").unwrap();
 }
 
 #[cfg(unix)]
@@ -88,7 +65,7 @@ fn source_symlinks_cannot_escape_the_module() {
 }
 
 #[test]
-fn entrypoints_and_tasks_are_yieldable_and_preserve_immediate_results() {
+fn host_calls_and_tasks_are_yieldable_and_preserve_immediate_results() {
     let root = tempdir().unwrap();
     fs::write(
         root.path().join("init.luau"),
@@ -96,7 +73,7 @@ fn entrypoints_and_tasks_are_yieldable_and_preserve_immediate_results() {
     )
     .unwrap();
     let module = Runtime::new().load_module(root.path()).unwrap();
-    module.run(Capabilities::new(), "run").unwrap();
+    common::call(&module, Capabilities::new(), "run").unwrap();
 }
 
 // Pause the invocation before its first require of a local file.
@@ -137,8 +114,13 @@ fn replacing_a_module_preserves_late_imports_in_flight() {
     thread::scope(|scope| {
         let (paused, wait) = mpsc::channel();
         let original = module.clone();
-        let active = scope
-            .spawn(move || original.run(Capabilities::new().http(Box::new(Pause(paused))), "run"));
+        let active = scope.spawn(move || {
+            common::call(
+                &original,
+                Capabilities::new().http(Box::new(Pause(paused))),
+                "run",
+            )
+        });
         let resume = wait.recv_timeout(Duration::from_secs(5)).unwrap();
 
         fs::write(&value, "return 'new'").unwrap();
@@ -149,8 +131,7 @@ fn replacing_a_module_preserves_late_imports_in_flight() {
         .unwrap();
         module = runtime.load_module(root.path()).unwrap();
         root.close().unwrap();
-        assert_eq!(module.entrypoints(), ["updated"]);
-        module.run(Capabilities::new(), "updated").unwrap();
+        common::call(&module, Capabilities::new(), "updated").unwrap();
         resume.send(()).unwrap();
         active.join().unwrap().unwrap();
     });
@@ -170,7 +151,11 @@ fn imports_through_directory_links_stay_within_the_snapshot() {
         "assert(require('./alias/value') == 42) return {}",
     )
     .unwrap();
-    Runtime::new().load_module(root.path()).unwrap();
+    Runtime::new()
+        .load_module(root.path())
+        .unwrap()
+        .instantiate(InstanceConfig::new())
+        .unwrap();
 
     symlink("..", root.path().join("helpers/loop")).unwrap();
     assert!(Runtime::new().load_module(root.path()).is_err());
@@ -192,5 +177,9 @@ fn parent_components_are_invalid_even_inside_a_module_or_the_standard_library() 
         "#,
     )
     .unwrap();
-    Runtime::new().load_module(root.path()).unwrap();
+    Runtime::new()
+        .load_module(root.path())
+        .unwrap()
+        .instantiate(InstanceConfig::new())
+        .unwrap();
 }

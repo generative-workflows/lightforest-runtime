@@ -13,7 +13,7 @@ pub struct ProcessRequest {
 }
 
 /// Authorizes a child process. An allowed child runs with host permissions,
-/// independently of the invocation's filesystem and HTTP grants.
+/// independently of the instance's filesystem and HTTP grants.
 #[async_trait]
 pub trait ProcessPolicy: Send + Sync {
     async fn allow(&self, request: &ProcessRequest) -> bool;

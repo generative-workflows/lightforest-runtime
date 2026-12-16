@@ -1,9 +1,11 @@
+mod common;
+
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lightforest_runtime::{
-    CallContext, Capabilities, FilesystemAccess, FilesystemContext, Library, Runtime, mlua,
+    Capabilities, FilesystemAccess, FilesystemContext, InstanceContext, Library, Runtime, mlua,
 };
 use tempfile::tempdir;
 
@@ -28,11 +30,8 @@ fn standard_modules_are_importable_before_grants_are_installed() {
     "#,
     )
     .unwrap();
-    Runtime::new()
-        .load_module(dir.path())
-        .unwrap()
-        .run(Capabilities::new(), "run")
-        .unwrap();
+    let module = Runtime::new().load_module(dir.path()).unwrap();
+    common::call(&module, Capabilities::new(), "run").unwrap();
 }
 
 #[test]
@@ -60,7 +59,7 @@ fn module_owns_its_libraries_and_instantiates_them_in_each_vm() {
             table.set(
                 "read",
                 lua.create_function(|lua, ()| {
-                    Ok(CallContext::filesystem(lua)?
+                    Ok(InstanceContext::filesystem(lua)?
                         .open("/work/input")?
                         .metadata()?
                         .len())
@@ -69,7 +68,7 @@ fn module_owns_its_libraries_and_instantiates_them_in_each_vm() {
             Ok(table)
         })
         .initialize(|lua| {
-            assert!(CallContext::filesystem(lua).is_err());
+            assert!(InstanceContext::filesystem(lua).is_err());
             Ok(())
         });
     let dir = tempdir().unwrap();
@@ -92,16 +91,14 @@ fn module_owns_its_libraries_and_instantiates_them_in_each_vm() {
         .unwrap()
         .load_module(dir.path())
         .unwrap();
-    assert_eq!(module.entrypoints(), ["run"]);
+    assert_eq!(factories.load(Ordering::Relaxed), 0);
     for _ in 0..2 {
         let fs = FilesystemContext::new()
             .mount("work", dir.path(), FilesystemAccess::ReadOnly)
             .unwrap();
-        module
-            .run(Capabilities::new().filesystem(fs), "run")
-            .unwrap();
+        common::call(&module, Capabilities::new().filesystem(fs), "run").unwrap();
     }
-    assert_eq!(factories.load(Ordering::Relaxed), 3);
+    assert_eq!(factories.load(Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -193,11 +190,8 @@ fn library_imports_are_scoped_cached_and_lazy() {
         .library("b", tools(2))
         .build()
         .unwrap();
-    runtime
-        .load_module(dir.path())
-        .unwrap()
-        .run(Capabilities::new(), "test")
-        .unwrap();
+    let module = runtime.load_module(dir.path()).unwrap();
+    common::call(&module, Capabilities::new(), "test").unwrap();
 }
 
 #[test]
@@ -220,9 +214,6 @@ fn embedded_directory_resolves_init_and_sibling_modules() {
     "#,
     )
     .unwrap();
-    runtime
-        .load_module(dir.path())
-        .unwrap()
-        .run(Capabilities::new(), "run")
-        .unwrap();
+    let module = runtime.load_module(dir.path()).unwrap();
+    common::call(&module, Capabilities::new(), "run").unwrap();
 }

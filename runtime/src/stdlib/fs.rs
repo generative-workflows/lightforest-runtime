@@ -5,7 +5,7 @@ use mlua::{Error, IntoLua, Lua, Result, Table, Value};
 
 use super::file::checked_size;
 use crate::native::filesystem::{self, FilesystemContext};
-use crate::runtime::{CallContext, Executor, scheduler};
+use crate::runtime::{Executor, InstanceContext, scheduler};
 
 pub fn string(value: Value) -> Result<String> {
     let Value::String(s) = value else {
@@ -43,7 +43,7 @@ pub async fn with_filesystem<T: Send + 'static>(
     lua: Lua,
     operation: impl FnOnce(&FilesystemContext) -> io::Result<T> + Send + 'static,
 ) -> Result<T> {
-    let fs = CallContext::filesystem(&lua)?;
+    let fs = InstanceContext::filesystem(&lua)?;
     blocking(lua, move || operation(&fs)).await
 }
 

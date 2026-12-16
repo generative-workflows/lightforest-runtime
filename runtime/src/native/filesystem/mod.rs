@@ -30,7 +30,7 @@ enum Roots {
     Global,
 }
 
-/// Filesystem access for one invocation. Empty by default.
+/// Filesystem access for one instance. Empty by default.
 pub struct FilesystemContext(Roots);
 
 fn valid_component(name: &str) -> bool {

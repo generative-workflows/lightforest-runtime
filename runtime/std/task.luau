@@ -9,7 +9,9 @@ type Native = {
 local native: Native = ...
 local task = {}
 
---[[ Starts a function immediately and returns once it yields or finishes. ]]
+--[[ Starts a function immediately and returns once it yields or finishes.
+The task belongs to the instance and can outlive the call that spawned it.
+It makes progress while the host drives the instance. ]]
 function task.spawn<A..., R...>(fn: (A...) -> R..., ...: A...): Handle<R...>
     return native.spawn(fn, ...)
 end

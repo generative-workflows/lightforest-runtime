@@ -9,7 +9,7 @@ crate provides CPU and CUDA tensor operations through LibTorch.
 features.
 
 Lightforest is designed with several properties in mind:
-  * **Isolation:** Scripts, or even distinct invocations of the same script, should be isolated from others.
+  * **Isolation:** Each instance has its own VM, even when instances share compiled code.
   * **Hot-Reloading:** Script reloads should be ~instantaneous.
   * **Embeddability:** Scripts are fast to run because a host process already owns the CUDA context and preloaded kernels.
 
@@ -25,16 +25,23 @@ Lightforest locally.
 ## Libraries and capabilities
 
 Each runtime includes `@std`. The embedder chooses additional libraries and
-their namespaces when building the runtime. Each module retains its runtime
-and runs each entrypoint in a fresh VM.
+their namespaces when building the runtime. Load a module to compile a source
+snapshot, then instantiate it on the worker that will drive it. Each instance
+runs `init.luau` once and exposes the returned table through `exports()`.
+Use `call()` to run exported functions with coroutine scheduling.
 
 | Library | Modules |
 |---|---|
 | `@std` | `file`, `fs`, `http`, `io`, `json`, `process`, `task` |
 | `@inference` (optional) | `checkpoint`, `cuda`, `device`, `nn`, `safetensors`, `tensor` |
 
-The host grants filesystem, HTTP and process access per call through
-`Capabilities`. All three default to denied. Child processes run with the
-host's permissions and can access resources outside these grants.
+The host grants filesystem, HTTP and process access per instance through
+`InstanceConfig`. Grants take effect after initialization and default to denied.
+Child processes run with the host's permissions and can access resources outside
+these grants.
+
+Calls share state. Background tasks make progress during `call()`, `run_until()`
+and `run_until_idle()`. Drop the instance to cancel outstanding tasks.
+For hot reload, instantiate the replacement before retiring the previous instance.
 
 Run the inference example with `cargo run -p lightforest-inference --example 01-hello-world`.

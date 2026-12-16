@@ -1051,6 +1051,7 @@ dependencies = [
  "anyhow",
  "cxx",
  "cxx-build",
+ "futures-lite",
  "lightforest-runtime",
  "safetensors",
  "serde_json",

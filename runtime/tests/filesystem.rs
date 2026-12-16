@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::io::{Read, Write};
 
@@ -73,9 +75,7 @@ fn filesystem_operations_respect_each_mount() {
         .mount("out", out.path(), FilesystemAccess::ReadWrite)
         .unwrap();
     let module = compile(include_str!("luau/fs.luau")).unwrap();
-    module
-        .run(Capabilities::new().filesystem(filesystem), "run")
-        .unwrap();
+    common::call(&module, Capabilities::new().filesystem(filesystem), "run").unwrap();
     assert_eq!(fs::read(input.path().join("source")).unwrap(), b"hello");
     assert_eq!(fs::read(out.path().join("copy")).unwrap(), b"hello");
 }
@@ -119,11 +119,9 @@ fn global_access_is_explicit_and_excludes_mounts() {
     "#;
     let source = source.replace("$ROOT", root.path().to_str().unwrap());
     let module = compile(&source).unwrap();
-    module.run(Capabilities::new(), "denied").unwrap();
+    common::call(&module, Capabilities::new(), "denied").unwrap();
     let global = FilesystemContext::global();
-    module
-        .run(Capabilities::new().filesystem(global), "allowed")
-        .unwrap();
+    common::call(&module, Capabilities::new().filesystem(global), "allowed").unwrap();
     assert_eq!(fs::read(root.path().join("saved")).unwrap(), b"onetwothree");
 }
 
@@ -158,9 +156,7 @@ fn writes_and_recursive_removal_cannot_escape_a_mount() {
     "#,
     )
     .unwrap();
-    module
-        .run(Capabilities::new().filesystem(filesystem), "run")
-        .unwrap();
+    common::call(&module, Capabilities::new().filesystem(filesystem), "run").unwrap();
     assert_eq!(fs::read(outside.path().join("secret")).unwrap(), b"safe");
     assert!(!root.path().join("link").is_symlink());
 }

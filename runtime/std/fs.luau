@@ -19,7 +19,7 @@ type Native = {
 local native: Native = ...
 local fs = {}
 
---[[ Alias for file.open. All operations yield and use the invocation's filesystem. ]]
+--[[ Alias for file.open. All operations yield and use the instance's filesystem. ]]
 fs.open = file.open
 
 --[[ Returns false for missing paths. Permission and other I/O errors raise. ]]

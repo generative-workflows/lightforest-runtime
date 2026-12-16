@@ -11,7 +11,7 @@ type Native = {
 local native: Native = ...
 local safetensors = {}
 
---[[ Maps a safetensors file from the invocation filesystem for use on the requested device. ]]
+--[[ Maps a safetensors file from the instance filesystem for use on the requested device. ]]
 function safetensors.map(path: string, device: devices.DeviceLike): File
     return native.map(path, device)
 end

@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 
 use lightforest_runtime::{Capabilities, FilesystemAccess, FilesystemContext, Runtime};
@@ -9,7 +11,7 @@ fn run(source: &str, context: Capabilities) {
     fs::write(dir.path().join("init.luau"), init).unwrap();
     let runtime = Runtime::new();
     let module = runtime.load_module(dir.path()).unwrap();
-    module.run(context, "test").unwrap();
+    common::call(&module, context, "test").unwrap();
 }
 
 #[test]

@@ -1,4 +1,5 @@
 mod capabilities;
+mod instance;
 mod module;
 mod vm;
 
@@ -12,7 +13,8 @@ use crate::native::http::{self, Pool};
 use crate::stdlib;
 use vm::Libraries;
 
-pub use capabilities::{CallContext, Capabilities};
+pub use capabilities::{Capabilities, InstanceContext};
+pub use instance::{Instance, InstanceConfig};
 pub use module::Module;
 pub use vm::{Library, embedded, scheduler};
 

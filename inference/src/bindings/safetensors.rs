@@ -1,4 +1,4 @@
-use lightforest_runtime::CallContext;
+use lightforest_runtime::InstanceContext;
 use lightforest_runtime::mlua::{Error, Lua, Result, Table, UserData, UserDataMethods};
 
 use crate::{safetensors::Weights, tensor::Device};
@@ -26,7 +26,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
     module.set(
         "map",
         lua.create_function(|lua, (path, device): (String, Device)| {
-            let file = CallContext::filesystem(lua)?.open(&path)?;
+            let file = InstanceContext::filesystem(lua)?.open(&path)?;
             Weights::map(file, device).map_err(Error::external)
         })?,
     )?;

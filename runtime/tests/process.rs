@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 
 use async_trait::async_trait;
@@ -36,13 +38,16 @@ fn process_access_requires_a_grant_for_each_launch() {
         return { check = check }
     "#).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
-    module
-        .run(Capabilities::new().process(Box::new(Deny(tx))), "check")
-        .unwrap();
+    common::call(
+        &module,
+        Capabilities::new().process(Box::new(Deny(tx))),
+        "check",
+    )
+    .unwrap();
     let mut programs = rx.try_iter().collect::<Vec<_>>();
     programs.sort();
     assert_eq!(programs, ["run", "spawn"]);
-    module.run(Capabilities::new(), "check").unwrap();
+    common::call(&module, Capabilities::new(), "check").unwrap();
 }
 
 #[cfg(unix)]
@@ -62,7 +67,7 @@ fn granted() -> Capabilities {
 #[cfg(unix)]
 fn run(entrypoint: &str) {
     let module = compile(include_str!("luau/process.luau")).unwrap();
-    module.run(granted(), entrypoint).unwrap();
+    common::call(&module, granted(), entrypoint).unwrap();
 }
 
 #[cfg(unix)]
@@ -129,7 +134,7 @@ fn vm_teardown_terminates_an_unfinished_child() {
         end }
     "#;
     let module = compile(&script.replace("$PID", &pid_path.to_string_lossy())).unwrap();
-    module.run(granted(), "run").unwrap();
+    common::call(&module, granted(), "run").unwrap();
 
     // Tokio reaps on a best-effort basis. Only require termination here.
     let pid: u32 = fs::read_to_string(pid_path)
@@ -170,5 +175,5 @@ fn cancelling_run_requests_termination_before_teardown() {
     "#;
     let script = script.replace("$PID", &dir.path().join("pid").to_string_lossy());
     let module = compile(&script).unwrap();
-    module.run(granted(), "run").unwrap();
+    common::call(&module, granted(), "run").unwrap();
 }

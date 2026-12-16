@@ -11,7 +11,7 @@ type Native = {
 local native: Native = ...
 local file = {}
 
---[[ Yields while opening a file in the invocation's filesystem. The default "r"
+--[[ Yields while opening a file in the instance's filesystem. The default "r"
 requires an existing file. "w" creates or truncates, "a" creates or appends,
 and "x" creates exclusively. Add "+" for both reading and writing. The host
 must grant the requested access. Cancelling a coroutine stops waiting for I/O.

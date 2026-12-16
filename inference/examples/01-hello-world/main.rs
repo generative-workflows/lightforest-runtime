@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use lightforest_runtime::{Capabilities, Runtime};
+use lightforest_runtime::{InstanceConfig, Runtime};
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -14,5 +14,7 @@ fn main() -> Result<()> {
         .library("inference", lightforest_inference::library())
         .build()?;
     let module = runtime.load_module(source)?;
-    module.run(Capabilities::new(), &entrypoint)
+    let mut instance = module.instantiate(InstanceConfig::new())?;
+    let function = instance.exports().get(entrypoint)?;
+    futures_lite::future::block_on(instance.call(function, ()))
 }

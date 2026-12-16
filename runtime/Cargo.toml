@@ -7,7 +7,6 @@ edition = "2024"
 anyhow = "1"
 async-trait = "0.1"
 cap-std = "4"
-futures-lite = "2"
 include_dir = "0.7"
 mlua = { version = "0.12.3", features = ["luau", "error-send", "async"] }
 mlua-luau-scheduler = "0.3.1"
@@ -19,4 +18,5 @@ tokio-util = "0.7"
 url = "2"
 
 [dev-dependencies]
+futures-lite = "2"
 tempfile = "3"

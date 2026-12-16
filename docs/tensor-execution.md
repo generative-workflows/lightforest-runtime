@@ -100,7 +100,7 @@ autograd. Explicit dequantization allocates the entire requested output.
 
 ## Execution and storage
 
-The host grants filesystem access per invocation. Each VM has its own
+The host grants filesystem access per instance. Each VM has its own
 inference execution context for native computation, including residency
 acquisition and temporary storage. CPU operations are synchronous. Dense CUDA
 operations use ATen's default stream on each GPU. The first operation on a
