@@ -22,7 +22,7 @@ if [ ! -x "$tool" ]; then
     mv "$tool.tmp" "$tool"
 fi
 analyze() {
-    "$tool" analyze --flag:LuauSolverV2=true --platform=standard --definitions=@lightforest=std.d.luau "$@"
+    "$tool" analyze --flag:LuauSolverV2=true --platform=standard --definitions=@lightforest=runtime/std.d.luau "$@"
 }
-analyze std tests
+analyze runtime/std runtime/tests
 analyze --definitions=@inference=inference/inference.d.luau inference/luau inference/examples inference/tests

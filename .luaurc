@@ -1,4 +1,4 @@
 {
     "languageMode": "strict",
-    "aliases": { "std": "./std" }
+    "aliases": { "std": "./runtime/std" }
 }
