@@ -8,7 +8,7 @@ use mlua_luau_scheduler::{Functions, LuaSchedulerExt, LuaSpawnExt, Scheduler as 
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-struct Invocation {
+struct SchedulerState {
     root: CancellationToken,
     tasks: HashMap<ThreadId, CancellationToken>,
     spawn: Function,
@@ -51,7 +51,7 @@ impl Scheduler {
             Ok(())
         });
         let token = CancellationToken::new();
-        lua.set_app_data(Invocation {
+        lua.set_app_data(SchedulerState {
             root: token.clone(),
             tasks: HashMap::new(),
             spawn: functions.spawn,
@@ -68,7 +68,7 @@ impl Scheduler {
         future::block_on(future::or(stop, scheduler.run()));
         token.cancel();
         lua.remove_thread_event_callback();
-        lua.remove_app_data::<Invocation>();
+        lua.remove_app_data::<SchedulerState>();
         scheduler
             .get_thread_result(root)
             .ok_or_else(|| Error::runtime("entrypoint suspended without a pending operation"))??;
@@ -82,12 +82,8 @@ fn inactive() -> Error {
 
 pub fn token(lua: &Lua) -> Result<CancellationToken> {
     let id = ThreadId::from(&lua.current_thread());
-    let invocation = lua.app_data_ref::<Invocation>().ok_or_else(inactive)?;
-    Ok(invocation
-        .tasks
-        .get(&id)
-        .unwrap_or(&invocation.root)
-        .clone())
+    let state = lua.app_data_ref::<SchedulerState>().ok_or_else(inactive)?;
+    Ok(state.tasks.get(&id).unwrap_or(&state.root).clone())
 }
 
 pub struct Task {
@@ -100,10 +96,10 @@ pub fn spawn(lua: &Lua, (function, args): (Function, MultiValue)) -> Result<Task
     let thread = lua.create_thread(function)?;
     let id = ThreadId::from(&thread);
     let (spawn, token) = {
-        let mut invocation = lua.app_data_mut::<Invocation>().ok_or_else(inactive)?;
-        let token = invocation.root.child_token();
-        invocation.tasks.insert(id, token.clone());
-        (invocation.spawn.clone(), token)
+        let mut state = lua.app_data_mut::<SchedulerState>().ok_or_else(inactive)?;
+        let token = state.root.child_token();
+        state.tasks.insert(id, token.clone());
+        (state.spawn.clone(), token)
     };
 
     // spawn runs immediately, so we must track even a synchronous return.
@@ -132,7 +128,7 @@ pub fn spawn(lua: &Lua, (function, args): (Function, MultiValue)) -> Result<Task
 }
 
 fn finish(lua: &Lua, id: ThreadId) -> Result<MultiValue> {
-    lua.app_data_mut::<Invocation>()
+    lua.app_data_mut::<SchedulerState>()
         .ok_or_else(inactive)?
         .tasks
         .remove(&id);
@@ -158,7 +154,7 @@ impl Task {
         }
         if self.thread.is_resumable() {
             let cancel = lua
-                .app_data_ref::<Invocation>()
+                .app_data_ref::<SchedulerState>()
                 .ok_or_else(inactive)?
                 .cancel
                 .clone();

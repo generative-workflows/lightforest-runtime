@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{Read, Write};
 
-use lightforest_runtime::{Context, FilesystemAccess, FilesystemContext, Mode, Module, Runtime};
+use lightforest_runtime::{Capabilities, FilesystemAccess, FilesystemContext, Module, Runtime};
 use tempfile::tempdir;
 
 #[test]
@@ -56,25 +56,14 @@ fn symlinks_cannot_escape_a_mount() {
     assert!(fs.open("/models/link").is_err());
 }
 
-fn compile(source: &str, mode: Mode) -> anyhow::Result<Module> {
+fn compile(source: &str) -> anyhow::Result<Module> {
     let dir = tempdir()?;
     fs::write(dir.path().join("init.luau"), source)?;
-    Module::new(dir.path(), mode)
+    Runtime::new().load_module(dir.path())
 }
 
 #[test]
-fn only_extensions_can_load_fs() {
-    let script = r#"assert(require("@std/fs")) return {}"#;
-    let err = compile(script, Mode::Inference).err().unwrap();
-    assert!(
-        err.to_string().contains("unknown standard module: @std/fs"),
-        "{err}"
-    );
-    compile(script, Mode::Extension).unwrap();
-}
-
-#[test]
-fn extension_operations_respect_each_mount() {
+fn filesystem_operations_respect_each_mount() {
     let input = tempdir().unwrap();
     let out = tempdir().unwrap();
     fs::write(input.path().join("source"), "hello").unwrap();
@@ -83,9 +72,9 @@ fn extension_operations_respect_each_mount() {
         .unwrap()
         .mount("out", out.path(), FilesystemAccess::ReadWrite)
         .unwrap();
-    let module = compile(include_str!("luau/fs.luau"), Mode::Extension).unwrap();
-    Runtime::new()
-        .run(&module, Context::new().filesystem(filesystem), "run")
+    let module = compile(include_str!("luau/fs.luau")).unwrap();
+    module
+        .run(Capabilities::new().filesystem(filesystem), "run")
         .unwrap();
     assert_eq!(fs::read(input.path().join("source")).unwrap(), b"hello");
     assert_eq!(fs::read(out.path().join("copy")).unwrap(), b"hello");
@@ -129,12 +118,11 @@ fn global_access_is_explicit_and_excludes_mounts() {
         }
     "#;
     let source = source.replace("$ROOT", root.path().to_str().unwrap());
-    let module = compile(&source, Mode::Extension).unwrap();
-    let runtime = Runtime::new();
-    runtime.run(&module, Context::new(), "denied").unwrap();
+    let module = compile(&source).unwrap();
+    module.run(Capabilities::new(), "denied").unwrap();
     let global = FilesystemContext::global();
-    runtime
-        .run(&module, Context::new().filesystem(global), "allowed")
+    module
+        .run(Capabilities::new().filesystem(global), "allowed")
         .unwrap();
     assert_eq!(fs::read(root.path().join("saved")).unwrap(), b"onetwothree");
 }
@@ -168,11 +156,10 @@ fn writes_and_recursive_removal_cannot_escape_a_mount() {
             fs.removeDirectory("/out/link", true)
         end }
     "#,
-        Mode::Extension,
     )
     .unwrap();
-    Runtime::new()
-        .run(&module, Context::new().filesystem(filesystem), "run")
+    module
+        .run(Capabilities::new().filesystem(filesystem), "run")
         .unwrap();
     assert_eq!(fs::read(outside.path().join("secret")).unwrap(), b"safe");
     assert!(!root.path().join("link").is_symlink());

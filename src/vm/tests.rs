@@ -8,7 +8,7 @@ use tokio::runtime::Builder;
 
 use super::{Chunks, Program};
 use crate::file::{File, OpenMode};
-use crate::runtime::{Executor, Mode};
+use crate::runtime::{Executor, Libraries};
 
 fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {
     let root = tempdir().unwrap();
@@ -17,12 +17,18 @@ fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {
         include_str!("../../tests/luau/file.luau"),
     )
     .unwrap();
-    let mut program =
-        Program::load(&Chunks::compile(root.path()).unwrap(), Mode::Extension).unwrap();
+    let mut program = Program::load(
+        &Chunks::compile(root.path()).unwrap(),
+        Libraries::compile(Vec::new()).unwrap(),
+    )
+    .unwrap();
     let entry = program.functions.get_mut(entrypoint).unwrap();
     *entry = entry.bind(file).unwrap();
     program
-        .run(executor, Default::default(), None, entrypoint)
+        .run(entrypoint, |lua| {
+            lua.set_app_data(executor);
+            Ok(())
+        })
         .unwrap();
 }
 

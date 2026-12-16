@@ -1,6 +1,6 @@
-use std::collections::HashMap;
 use std::io::{self, Error};
 use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -10,12 +10,11 @@ use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 use crate::io::{ReadStream, WriteStream};
+use crate::runtime::{ProcessPolicy, ProcessRequest};
 
 pub struct Command {
-    pub program: String,
-    pub args: Vec<String>,
-    pub cwd: Option<String>,
-    pub env: HashMap<String, String>,
+    pub request: ProcessRequest,
+    pub policy: Arc<dyn ProcessPolicy>,
 }
 
 pub struct Output {
@@ -26,14 +25,20 @@ pub struct Output {
 }
 
 impl Command {
-    fn launch(self) -> io::Result<process::Child> {
-        let mut command = TokioCommand::new(self.program);
-        if let Some(cwd) = self.cwd {
+    async fn launch(self) -> io::Result<process::Child> {
+        if !self.policy.allow(&self.request).await {
+            return Err(Error::new(
+                io::ErrorKind::PermissionDenied,
+                "process access denied",
+            ));
+        }
+        let mut command = TokioCommand::new(self.request.program);
+        if let Some(cwd) = self.request.cwd {
             command.current_dir(cwd);
         }
         command
-            .args(self.args)
-            .envs(self.env)
+            .args(self.request.args)
+            .envs(self.request.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -42,7 +47,7 @@ impl Command {
     }
 
     pub async fn run(self, input: Vec<u8>, timeout: Option<Duration>) -> io::Result<Output> {
-        let mut child = self.launch()?;
+        let mut child = self.launch().await?;
         let mut stdin = child.stdin.take().expect("launch pipes stdin");
         let mut stdout = child.stdout.take().expect("launch pipes stdout");
         let mut stderr = child.stderr.take().expect("launch pipes stderr");
@@ -74,8 +79,8 @@ impl Command {
         })
     }
 
-    pub fn spawn(self) -> io::Result<Spawned> {
-        let mut child = self.launch()?;
+    pub async fn spawn(self) -> io::Result<Spawned> {
+        let mut child = self.launch().await?;
         let stdin = WriteStream::new(child.stdin.take().expect("launch pipes stdin"));
         let stdout = ReadStream::new(child.stdout.take().expect("launch pipes stdout"));
         let stderr = ReadStream::new(child.stderr.take().expect("launch pipes stderr"));

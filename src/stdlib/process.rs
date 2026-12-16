@@ -11,7 +11,7 @@ use mlua::{
 
 use super::io::input;
 use crate::process::{self, Command, Output, Spawned};
-use crate::runtime::Executor;
+use crate::runtime::{Executor, ProcessPolicy, ProcessRequest};
 use crate::vm::scheduler;
 
 fn string(value: Value) -> Result<String> {
@@ -21,7 +21,7 @@ fn string(value: Value) -> Result<String> {
     Ok(s.to_str()?.to_owned())
 }
 
-fn command(args: Table, options: &Table) -> Result<Command> {
+fn request(args: Table, options: &Table) -> Result<ProcessRequest> {
     let len = args.raw_len();
     if len == 0 {
         return Err(Error::runtime("expected a non-empty argument array"));
@@ -51,7 +51,7 @@ fn command(args: Table, options: &Table) -> Result<Command> {
             env.insert(name, string(value)?);
         }
     }
-    Ok(Command {
+    Ok(ProcessRequest {
         program,
         args,
         cwd,
@@ -72,14 +72,24 @@ fn timeout(value: Value) -> Result<Option<Duration>> {
         .map_err(|_| invalid())
 }
 
-async fn execute<T: Send + 'static>(
+async fn execute<T, F>(
     lua: Lua,
-    operation: impl Future<Output = io::Result<T>> + Send + 'static,
-) -> Result<T> {
+    request: ProcessRequest,
+    start: impl FnOnce(Command) -> F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: Future<Output = io::Result<T>> + Send + 'static,
+{
     let executor = lua
         .app_data_ref::<Arc<Executor>>()
         .ok_or_else(|| Error::runtime("processes unavailable during initialization"))?
         .clone();
+    let policy = lua
+        .app_data_ref::<Arc<dyn ProcessPolicy>>()
+        .ok_or_else(|| Error::runtime("process access denied"))?
+        .clone();
+    let operation = start(Command { request, policy });
     let token = scheduler::token(&lua)?;
     drop(lua);
     // Cancelling a Luau task can stop polling its future. Observe cancellation
@@ -166,21 +176,21 @@ pub fn module(lua: &Lua) -> Result<Table> {
     module.set(
         "run",
         lua.create_async_function(|lua, (args, opts): (Table, Table)| async move {
-            let command = command(args, &opts)?;
+            let request = request(args, &opts)?;
             let stdin = opts
                 .raw_get::<Option<Value>>("stdin")?
                 .map(input)
                 .transpose()?
                 .unwrap_or_default();
             let timeout = timeout(opts.raw_get("timeout")?)?;
-            execute(lua, command.run(stdin, timeout)).await
+            execute(lua, request, |command| command.run(stdin, timeout)).await
         })?,
     )?;
     module.set(
         "spawn",
         lua.create_async_function(|lua, (args, opts): (Table, Table)| async move {
-            let command = command(args, &opts)?;
-            execute(lua, async move { command.spawn() }).await
+            let request = request(args, &opts)?;
+            execute(lua, request, Command::spawn).await
         })?,
     )?;
     Ok(module)

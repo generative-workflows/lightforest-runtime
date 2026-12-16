@@ -1,5 +1,5 @@
 [workspace]
-members = ["dist"]
+members = ["dist", "inference"]
 default-members = [".", "dist"]
 
 [package]
@@ -11,14 +11,12 @@ edition = "2024"
 anyhow = "1"
 async-trait = "0.1"
 cap-std = "4"
-cxx = "1"
 futures-lite = "2"
 include_dir = "0.7"
 mlua = { version = "0.12.3", features = ["luau", "error-send", "async"] }
 mlua-luau-scheduler = "0.3.1"
 once_cell = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-safetensors = "0.8"
 serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"
@@ -26,6 +24,3 @@ url = "2"
 
 [dev-dependencies]
 tempfile = "3"
-
-[build-dependencies]
-cxx-build = "1"

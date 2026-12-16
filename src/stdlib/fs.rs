@@ -4,7 +4,7 @@ use std::sync::Arc;
 use mlua::{Error, IntoLua, Lua, Result, Table, Value};
 
 use super::file::checked_size;
-use crate::runtime::{Executor, FilesystemContext, filesystem};
+use crate::runtime::{CallContext, Executor, FilesystemContext, filesystem};
 use crate::vm::scheduler;
 
 pub fn string(value: Value) -> Result<String> {
@@ -43,10 +43,7 @@ pub async fn with_filesystem<T: Send + 'static>(
     lua: Lua,
     operation: impl FnOnce(&FilesystemContext) -> io::Result<T> + Send + 'static,
 ) -> Result<T> {
-    let fs = lua
-        .app_data_ref::<Arc<FilesystemContext>>()
-        .ok_or_else(|| Error::runtime("filesystem unavailable during initialization"))?
-        .clone();
+    let fs = CallContext::filesystem(&lua)?;
     blocking(lua, move || operation(&fs)).await
 }
 

@@ -1,37 +1,68 @@
 use std::fs;
 
-#[cfg(unix)]
-use lightforest_runtime::{Context, Runtime};
-use lightforest_runtime::{Mode, Module};
+use async_trait::async_trait;
+use lightforest_runtime::{Capabilities, Module, ProcessPolicy, ProcessRequest, Runtime};
 use tempfile::tempdir;
 
-fn compile(source: &str, mode: Mode) -> anyhow::Result<Module> {
+fn compile(source: &str) -> anyhow::Result<Module> {
     let dir = tempdir()?;
     fs::write(dir.path().join("init.luau"), source)?;
-    Module::new(dir.path(), mode)
+    Runtime::new().load_module(dir.path())
+}
+
+struct Deny(std::sync::mpsc::Sender<String>);
+
+#[async_trait]
+impl ProcessPolicy for Deny {
+    async fn allow(&self, request: &ProcessRequest) -> bool {
+        assert_eq!(request.args, ["arg"]);
+        assert_eq!(request.cwd.as_deref(), Some("dir"));
+        assert_eq!(request.env["FOO"], "bar");
+        self.0.send(request.program.clone()).unwrap();
+        false
+    }
 }
 
 #[test]
-fn streams_are_shared_but_processes_are_extension_only() {
-    for mode in [Mode::Inference, Mode::Extension] {
-        compile("assert(require('@std/io')) return {}", mode).unwrap();
+fn process_access_requires_a_grant_for_each_launch() {
+    let module = compile(r#"
+        local process = require("@std/process")
+        local function check()
+            for name, launch in { run = process.run, spawn = process.spawn } do
+                local ok, err = pcall(launch, {name, "arg"}, {cwd = "dir", env = {FOO = "bar"}})
+                assert(not ok and string.find(tostring(err), "process access denied", 1, true), tostring(err))
+            end
+        end
+        return { check = check }
+    "#).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    module
+        .run(Capabilities::new().process(Box::new(Deny(tx))), "check")
+        .unwrap();
+    let mut programs = rx.try_iter().collect::<Vec<_>>();
+    programs.sort();
+    assert_eq!(programs, ["run", "spawn"]);
+    module.run(Capabilities::new(), "check").unwrap();
+}
+
+#[cfg(unix)]
+fn granted() -> Capabilities {
+    struct Allow;
+
+    #[async_trait]
+    impl ProcessPolicy for Allow {
+        async fn allow(&self, _: &ProcessRequest) -> bool {
+            true
+        }
     }
-    let process = "assert(require('@std/process')) return {}";
-    let err = compile(process, Mode::Inference).err().unwrap();
-    assert!(
-        err.to_string()
-            .contains("unknown standard module: @std/process"),
-        "{err}"
-    );
-    compile(process, Mode::Extension).unwrap();
+
+    Capabilities::new().process(Box::new(Allow))
 }
 
 #[cfg(unix)]
 fn run(entrypoint: &str) {
-    let module = compile(include_str!("luau/process.luau"), Mode::Extension).unwrap();
-    Runtime::new()
-        .run(&module, Context::new(), entrypoint)
-        .unwrap();
+    let module = compile(include_str!("luau/process.luau")).unwrap();
+    module.run(granted(), entrypoint).unwrap();
 }
 
 #[cfg(unix)]
@@ -97,13 +128,8 @@ fn vm_teardown_terminates_an_unfinished_child() {
             assert(child.stdout:readLine() == "ready")
         end }
     "#;
-    let module = compile(
-        &script.replace("$PID", &pid_path.to_string_lossy()),
-        Mode::Extension,
-    )
-    .unwrap();
-    let runtime = Runtime::new();
-    runtime.run(&module, Context::new(), "run").unwrap();
+    let module = compile(&script.replace("$PID", &pid_path.to_string_lossy())).unwrap();
+    module.run(granted(), "run").unwrap();
 
     // Tokio reaps on a best-effort basis. Only require termination here.
     let pid: u32 = fs::read_to_string(pid_path)
@@ -143,6 +169,6 @@ fn cancelling_run_requests_termination_before_teardown() {
         end }
     "#;
     let script = script.replace("$PID", &dir.path().join("pid").to_string_lossy());
-    let module = compile(&script, Mode::Extension).unwrap();
-    Runtime::new().run(&module, Context::new(), "run").unwrap();
+    let module = compile(&script).unwrap();
+    module.run(granted(), "run").unwrap();
 }

@@ -1,5 +1,7 @@
-mod context;
+mod capabilities;
+mod library;
 mod module;
+mod process;
 
 pub mod filesystem;
 pub mod http;
@@ -11,9 +13,11 @@ use http::Pool;
 use once_cell::sync::OnceCell;
 use tokio::runtime::{self, Builder, Handle};
 
-pub use context::Context;
+pub use capabilities::{CallContext, Capabilities};
 pub use filesystem::{FilesystemAccess, FilesystemContext};
-pub use module::{Mode, Module};
+pub use library::{Libraries, Library, embedded, valid_component};
+pub use module::Module;
+pub use process::{ProcessPolicy, ProcessRequest};
 
 /// Lazily shared by network requests, file reads, and subprocesses.
 #[derive(Default)]
@@ -45,27 +49,58 @@ impl Drop for Executor {
     }
 }
 
-/// Shared execution resources for independent module invocations.
+/// Shared, immutable configuration and lazily allocated execution resources.
+#[derive(Clone, Default)]
+pub struct Runtime(Arc<RuntimeInner>);
+
 #[derive(Default)]
-pub struct Runtime {
+struct RuntimeInner {
+    libraries: OnceCell<Arc<Libraries>>,
     executor: Arc<Executor>,
     pool: OnceCell<Pool>,
 }
 
 impl Runtime {
+    /// A runtime with only the standard library.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Initialize a fresh VM and grant capabilities only to the entrypoint call.
-    pub fn run(&self, module: &Module, context: Context, entrypoint: &str) -> Result<()> {
-        let program = module::instantiate(module)?;
-        let http = if let Some(policy) = context.http {
-            let pool = self.pool.get_or_try_init(Pool::new)?;
-            Some(pool.client(self.executor.handle()?, policy))
-        } else {
-            None
-        };
-        program.run(self.executor.clone(), context.filesystem, http, entrypoint)
+    pub fn builder() -> RuntimeBuilder {
+        RuntimeBuilder::default()
+    }
+
+    fn libraries(&self) -> Result<Arc<Libraries>> {
+        self.0
+            .libraries
+            .get_or_try_init(|| Libraries::compile(Vec::new()))
+            .cloned()
+    }
+
+    fn http(&self, policy: Box<dyn http::HttpPolicy>) -> Result<http::Client> {
+        let pool = self.0.pool.get_or_try_init(Pool::new)?;
+        Ok(pool.client(self.0.executor.handle()?, policy))
+    }
+}
+
+/// Compose libraries once, before loading any modules.
+#[derive(Default)]
+pub struct RuntimeBuilder {
+    libraries: Vec<(String, Library)>,
+}
+
+impl RuntimeBuilder {
+    /// Register a library under a namespace without the leading @.
+    pub fn library(mut self, namespace: &str, library: Library) -> Self {
+        self.libraries.push((namespace.to_owned(), library));
+        self
+    }
+
+    /// Validate all names and compile the library sources.
+    pub fn build(self) -> Result<Runtime> {
+        Ok(Runtime(Arc::new(RuntimeInner {
+            libraries: OnceCell::with_value(Libraries::compile(self.libraries)?),
+            ..Default::default()
+        })))
     }
 }

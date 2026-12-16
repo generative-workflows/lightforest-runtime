@@ -7,7 +7,7 @@ The model API stays the same.
 ## Native tensors and the Luau protocol
 
 Constructors, ordinary operations and safetensors lookups return native
-userdata directly. Import `@std/tensor` for both native and custom objects.
+userdata directly. Import `@inference/tensor` for both native and custom objects.
 Native bindings are private. Code that previously read `x.data` on an ordinary
 tensor should use `x` itself.
 
@@ -17,7 +17,7 @@ computation is `dequantize`. It returns a native tensor of the logical
 dtype. Here a custom object represents a tensor scaled by a second tensor.
 
 ```lua
-local tensor = require("@std/tensor")
+local tensor = require("@inference/tensor")
 local ops = {}
 function ops.dequantize(t)
     return t.values * t.scale
@@ -100,8 +100,8 @@ autograd. Explicit dequantization allocates the entire requested output.
 
 ## Execution and storage
 
-The host's program context governs access to files. Each program also has
-an internal execution context for native computation, including residency
+The host grants filesystem access per invocation. Each VM has its own
+inference execution context for native computation, including residency
 acquisition and temporary storage. CPU operations are synchronous. Dense CUDA
 operations use ATen's default stream on each GPU. The first operation on a
 mapped weight reads the file on CPU and transfers the data to its target

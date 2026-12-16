@@ -11,10 +11,9 @@ use mlua::{Function, Lua, Table, Value};
 
 use scheduler::Scheduler;
 
-use crate::runtime::{Executor, FilesystemContext, Mode, http};
-use crate::stdlib;
+use crate::runtime::Libraries;
 
-pub use chunks::Chunks;
+pub use chunks::{Bytecode, Chunks};
 
 pub struct Program {
     lua: Lua,
@@ -23,10 +22,10 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn load(chunks: &Chunks, mode: Mode) -> Result<Self> {
+    pub fn load(chunks: &Chunks, libraries: Arc<Libraries>) -> Result<Self> {
         let lua = Lua::new();
-        stdlib::install_context(&lua, mode);
-        resolver::install(&lua, chunks.clone(), mode)?;
+        libraries.initialize(&lua)?;
+        resolver::install(&lua, chunks.clone(), libraries)?;
         let scheduler = Scheduler::install(&lua)?;
         lua.sandbox(true)?;
         let exports = chunks
@@ -52,22 +51,12 @@ impl Program {
         self.functions.into_keys().collect()
     }
 
-    pub fn run(
-        self,
-        executor: Arc<Executor>,
-        filesystem: FilesystemContext,
-        http: Option<http::Client>,
-        entrypoint: &str,
-    ) -> Result<()> {
+    pub fn run(self, entrypoint: &str, install: impl FnOnce(&Lua) -> Result<()>) -> Result<()> {
         let function = self
             .functions
             .get(entrypoint)
             .context("unknown entrypoint")?;
-        self.lua.set_app_data(executor);
-        self.lua.set_app_data(Arc::new(filesystem));
-        if let Some(client) = http {
-            self.lua.set_app_data(client);
-        }
+        install(&self.lua)?;
         Ok(self.scheduler.run(&self.lua, function)?)
     }
 }

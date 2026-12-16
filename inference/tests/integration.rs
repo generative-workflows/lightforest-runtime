@@ -1,0 +1,123 @@
+use std::fs;
+
+use lightforest_runtime::{Capabilities, FilesystemAccess, FilesystemContext, Runtime};
+use tempfile::tempdir;
+
+fn runtime() -> Runtime {
+    Runtime::builder()
+        .library("inference", lightforest_inference::library())
+        .build()
+        .unwrap()
+}
+
+fn run(source: &str, context: Capabilities) {
+    let dir = tempdir().unwrap();
+    let init = format!("return {{ test = function()\n{source}\nend }}");
+    fs::write(dir.path().join("init.luau"), init).unwrap();
+    let runtime = runtime();
+    let module = runtime.load_module(dir.path()).unwrap();
+    module.run(context, "test").unwrap();
+}
+
+fn fixtures() -> Capabilities {
+    let filesystem = FilesystemContext::new()
+        .mount("fixtures", "tests/fixtures", FilesystemAccess::ReadOnly)
+        .unwrap();
+    Capabilities::new().filesystem(filesystem)
+}
+
+#[test]
+fn embedded_modules_and_tensor_operations() {
+    run(include_str!("luau/tensor.luau"), Capabilities::new());
+}
+
+#[test]
+fn devices_and_transfers() {
+    run(include_str!("luau/device.luau"), fixtures());
+}
+
+#[test]
+fn cuda_attention() {
+    run(
+        r#"
+        local device = require("@inference/device")
+        if not device.isAvailable("cuda") then return end
+        local tensor = require("@inference/tensor")
+        local gpu = device.current("cuda")
+        local heads = tensor.ones({1, 1, 2, 2}, "f32", gpu)
+        assert(tensor.scaled_dot_product_attention(heads, heads, heads).device == gpu)
+    "#,
+        Capabilities::new(),
+    );
+}
+
+#[test]
+fn tensor_indexing() {
+    run(include_str!("luau/indexing.luau"), Capabilities::new());
+}
+
+#[test]
+fn nvfp4_quantization() {
+    run(include_str!("luau/nvfp4.luau"), fixtures());
+}
+
+#[test]
+fn transformer() {
+    run(include_str!("transformer.luau"), fixtures());
+}
+
+#[test]
+fn module_sources_and_invocation_mounts_are_independent() {
+    let runtime = runtime();
+    let module = runtime.load_module("tests/fixtures").unwrap();
+    module.run(fixtures(), "mounted").unwrap();
+    module.run(Capabilities::new(), "disabled").unwrap();
+}
+
+#[test]
+fn custom_tensor_protocol() {
+    run(include_str!("luau/protocol.luau"), Capabilities::new());
+}
+
+#[test]
+fn mapped_tensor_can_dispatch_before_explicit_tensor_import() {
+    run(
+        r#"
+        local file = require("@inference/safetensors").map("/fixtures/tiny.safetensors", "cpu")
+        local weight = file:tensor("norm.weight")
+        local custom = setmetatable({ dtype = weight.dtype }, {
+            __tensor = { dequantize = function() return weight end },
+        })
+        assert((weight + custom).shape[1] == 2)
+    "#,
+        fixtures(),
+    );
+}
+
+#[test]
+fn inference_imports_and_tensor_dispatch_follow_the_registered_namespace() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("init.luau"),
+        r#"
+        local weights = require("@ml/safetensors")
+        return { test = function()
+            local w = weights.map("/fixtures/tiny.safetensors", "cpu"):tensor("norm.weight")
+            assert(w[1])
+            local tensor = require("@ml/tensor")
+            assert(tensor.ones({3}, "f32", "cpu").shape[1] == 3)
+            assert(require("@ml/checkpoint") and require("@ml/nn"))
+        end }
+    "#,
+    )
+    .unwrap();
+    let runtime = Runtime::builder()
+        .library("ml", lightforest_inference::library())
+        .build()
+        .unwrap();
+    runtime
+        .load_module(dir.path())
+        .unwrap()
+        .run(fixtures(), "test")
+        .unwrap();
+}

@@ -21,4 +21,8 @@ if [ ! -x "$tool" ]; then
     chmod +x "$tool.tmp"
     mv "$tool.tmp" "$tool"
 fi
-exec "$tool" analyze --flag:LuauSolverV2=true --platform=standard --definitions=@lightforest=std.d.luau std examples tests
+analyze() {
+    "$tool" analyze --flag:LuauSolverV2=true --platform=standard --definitions=@lightforest=std.d.luau "$@"
+}
+analyze std tests
+analyze --definitions=@inference=inference/inference.d.luau inference/luau inference/examples inference/tests

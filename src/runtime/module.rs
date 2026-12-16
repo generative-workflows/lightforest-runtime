@@ -3,47 +3,46 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use super::{Capabilities, Runtime, capabilities};
 use crate::vm::{Chunks, Program};
 
-/// The standard libraries available during module discovery and execution.
-/// HTTP access in either mode is governed by the invocation's policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    /// Shared libraries and local inference libraries.
-    Inference,
-    /// Shared libraries without local inference.
-    Extension,
-}
-
-/// An immutable snapshot of a Luau module. Clones share the same compiled code.
+/// An immutable snapshot of a Luau module bound to its originating runtime.
+/// Clones share code and libraries. Each call gets its own VM.
 #[derive(Clone)]
 pub struct Module(Arc<ModuleInner>);
 
 struct ModuleInner {
-    mode: Mode,
+    runtime: Runtime,
     chunks: Chunks,
     entrypoints: Vec<String>,
 }
 
-impl Module {
-    /// Compile the directory's Luau files and evaluate init.luau in a fresh VM.
-    /// Build a replacement from the same path to pick up source changes.
-    pub fn new(path: impl AsRef<Path>, mode: Mode) -> Result<Self> {
+impl Runtime {
+    /// Compile the directory and discover entrypoints by evaluating init.luau.
+    /// Loading the same path again leaves existing modules and calls intact.
+    pub fn load_module(&self, path: impl AsRef<Path>) -> Result<Module> {
         let chunks = Chunks::compile(path.as_ref())?;
-        let entrypoints = Program::load(&chunks, mode)?.into_names();
-        Ok(Self(Arc::new(ModuleInner {
-            mode,
+        let entrypoints = Program::load(&chunks, self.libraries()?)?.into_names();
+        Ok(Module(Arc::new(ModuleInner {
+            runtime: self.clone(),
             chunks,
             entrypoints,
         })))
     }
+}
 
+impl Module {
     /// Sorted names exported by init.luau.
     pub fn entrypoints(&self) -> &[String] {
         &self.0.entrypoints
     }
-}
 
-pub fn instantiate(module: &Module) -> Result<Program> {
-    Program::load(&module.0.chunks, module.0.mode)
+    /// Run a named entrypoint with grants that apply only to this invocation.
+    pub fn run(&self, capabilities: Capabilities, entrypoint: &str) -> Result<()> {
+        let runtime = &self.0.runtime;
+        let program = Program::load(&self.0.chunks, runtime.libraries()?)?;
+        program.run(entrypoint, |lua| {
+            capabilities::install(lua, runtime, capabilities)
+        })
+    }
 }

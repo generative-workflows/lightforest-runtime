@@ -2,6 +2,7 @@
     "luau-lsp.platform.type": "standard",
     "luau-lsp.fflags.enableNewSolver": true,
     "luau-lsp.types.definitionFiles": {
-        "@lightforest": "std.d.luau"
+        "@lightforest": "std.d.luau",
+        "@inference": "inference/inference.d.luau"
     }
 }

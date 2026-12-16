@@ -11,7 +11,7 @@ use mlua::chunk::{Chunk, ChunkMode, Compiler};
 pub struct Bytecode(Vec<u8>);
 
 impl Bytecode {
-    fn compile(source: &[u8]) -> Result<Self> {
+    pub fn compile(source: &[u8]) -> Result<Self> {
         Ok(Self(Compiler::new().compile(source)?))
     }
 
