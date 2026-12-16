@@ -19,4 +19,4 @@ mod tensor;
 mod vm;
 
 pub use runtime::http::{HttpAccess, HttpHeaders, HttpPolicy, Origin};
-pub use runtime::{Context, FilesystemContext, Mode, Module, Runtime};
+pub use runtime::{Context, FilesystemAccess, FilesystemContext, Mode, Module, Runtime};

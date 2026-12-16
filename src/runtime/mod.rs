@@ -1,7 +1,7 @@
 mod context;
-mod filesystem;
 mod module;
 
+pub mod filesystem;
 pub mod http;
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use once_cell::sync::OnceCell;
 use tokio::runtime::{self, Builder, Handle};
 
 pub use context::Context;
-pub use filesystem::FilesystemContext;
+pub use filesystem::{FilesystemAccess, FilesystemContext};
 pub use module::{Mode, Module};
 
 /// Lazily shared by network requests, file reads, and subprocesses.

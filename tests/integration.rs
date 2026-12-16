@@ -1,6 +1,6 @@
 use std::fs;
 
-use lightforest_runtime::{Context, FilesystemContext, Mode, Module, Runtime};
+use lightforest_runtime::{Context, FilesystemAccess, FilesystemContext, Mode, Module, Runtime};
 use tempfile::tempdir;
 
 fn run(source: &str, context: Context) {
@@ -14,7 +14,7 @@ fn run(source: &str, context: Context) {
 
 fn fixtures() -> Context {
     let filesystem = FilesystemContext::new()
-        .mount("fixtures", "tests/fixtures")
+        .mount("fixtures", "tests/fixtures", FilesystemAccess::ReadOnly)
         .unwrap();
     Context::new().filesystem(filesystem)
 }
@@ -90,4 +90,45 @@ fn mapped_tensor_can_dispatch_before_explicit_tensor_import() {
     "#,
         fixtures(),
     );
+}
+
+#[test]
+fn inference_can_read_files_on_a_read_only_mount() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("vocab"), "abc").unwrap();
+    let filesystem = FilesystemContext::new()
+        .mount("models", dir.path(), FilesystemAccess::ReadOnly)
+        .unwrap();
+    run(
+        r#"
+        local file = require("@std/file")
+        local f = file.open("/models/vocab")
+        assert(buffer.tostring(f:read()) == "abc")
+        f:close()
+        f:close()
+        assert(not pcall(function() f:read() end))
+        assert(not pcall(function() f:len() end))
+        for _, mode in {"r+", "w", "w+", "a", "a+", "x", "x+"} do
+            assert(not pcall(file.open, "/models/vocab", mode))
+            assert(not pcall(file.open, "/models/new", mode))
+        end
+        assert(not pcall(file.open, "/models/../vocab"))
+        "#,
+        Context::new().filesystem(filesystem),
+    );
+    assert_eq!(fs::read(dir.path().join("vocab")).unwrap(), b"abc");
+    assert!(!dir.path().join("new").exists());
+}
+
+#[test]
+fn writable_mounts_support_sequential_and_positional_writes() {
+    let dir = tempdir().unwrap();
+    let filesystem = FilesystemContext::new()
+        .mount("out", dir.path(), FilesystemAccess::ReadWrite)
+        .unwrap();
+    run(
+        include_str!("luau/write.luau"),
+        Context::new().filesystem(filesystem),
+    );
+    assert_eq!(fs::read(dir.path().join("data")).unwrap(), b"XYZ\0!1");
 }

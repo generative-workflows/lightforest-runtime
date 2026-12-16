@@ -7,7 +7,7 @@ use tempfile::{tempdir, tempfile};
 use tokio::runtime::Builder;
 
 use super::{Chunks, Program};
-use crate::file::File;
+use crate::file::{File, OpenMode};
 use crate::runtime::{Executor, Mode};
 
 fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {
@@ -29,7 +29,7 @@ fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {
 fn sample() -> File {
     let mut source = tempfile().unwrap();
     source.write_all(b"abcdefgh").unwrap();
-    File::new(source)
+    File::new(source, OpenMode::Read)
 }
 
 #[test]
@@ -46,7 +46,11 @@ fn invalid_file_ranges_raise_recoverable_errors() {
 fn small_ranges_can_be_read_from_files_larger_than_a_luau_buffer() {
     let source = tempfile().unwrap();
     source.set_len((1 << 32) + 1).unwrap();
-    run("large", File::new(source), Default::default());
+    run(
+        "large",
+        File::new(source, OpenMode::Read),
+        Default::default(),
+    );
 }
 
 #[test]
@@ -54,7 +58,11 @@ fn file_io_failures_raise_luau_errors() {
     let root = tempdir().unwrap();
     let mut write_only = fs::File::create(root.path().join("sample")).unwrap();
     write_only.write_all(b"data").unwrap();
-    run("ioFailure", File::new(write_only), Default::default());
+    run(
+        "ioFailure",
+        File::new(write_only, OpenMode::Read),
+        Default::default(),
+    );
 }
 
 #[test]

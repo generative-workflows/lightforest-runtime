@@ -1,5 +1,6 @@
 mod device;
 mod file;
+mod fs;
 mod http;
 mod io;
 mod json;
@@ -23,7 +24,7 @@ pub fn install_context(lua: &Lua, mode: Mode) {
 pub fn available(mode: Mode, library: &str) -> bool {
     match library {
         "file" | "http" | "io" | "json" | "task" => true,
-        "process" => mode == Mode::Extension,
+        "fs" | "process" => mode == Mode::Extension,
         "checkpoint" | "cuda" | "device" | "nn" | "safetensors" | "tensor" => {
             mode == Mode::Inference
         }
@@ -40,6 +41,8 @@ pub fn module(lua: &Lua, name: &str) -> Result<Option<Table>> {
     let module = match name {
         "@std/cuda" => device::cuda(lua)?,
         "@std/device" => device::module(lua)?,
+        "@std/file" => file::module(lua)?,
+        "@std/fs" => fs::module(lua)?,
         "@std/http" => http::module(lua)?,
         "@std/json" => json::module(lua)?,
         "@std/process" => process::module(lua)?,

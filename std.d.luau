@@ -47,6 +47,18 @@ declare extern type File with
     --[[ Yields while reading from a zero-based byte offset (default 0). Reads
     through EOF when length is omitted. An incomplete range raises an error. ]]
     function read(self, offset: number?, length: number?): buffer
+    --[[ Yields while writing all bytes at the current write position (initially
+    zero), advancing it by the bytes written. Append mode always writes at EOF.
+    Sequential writes on this handle are serialized. Errors may leave partial data. ]]
+    function write(self, data: string | buffer): ()
+    --[[ Yields while writing all bytes at a zero-based offset. Leaves the write
+    position unchanged. Unavailable in append mode. Coordinate overlapping ranges. ]]
+    function writeAt(self, data: string | buffer, offset: number): ()
+    --[[ Yields while truncating or extending with zeros. Leaves the write
+    position unchanged. Unavailable in append mode. ]]
+    function setLen(self, length: number): ()
+    --[[ Releases this handle. Safe to repeat. Pending operations may finish. ]]
+    function close(self): ()
 end
 
 export type NativeFile = File

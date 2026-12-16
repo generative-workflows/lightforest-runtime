@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use mlua::{Error, Lua, Result, Table, UserData, UserDataMethods};
 
 use crate::{FilesystemContext, safetensors::Weights, tensor::Device};
@@ -26,7 +28,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
         "map",
         lua.create_function(|lua, (path, device): (String, Device)| {
             let file = lua
-                .app_data_ref::<FilesystemContext>()
+                .app_data_ref::<Arc<FilesystemContext>>()
                 .ok_or_else(|| Error::runtime("filesystem unavailable during initialization"))?
                 .open(&path)?;
             Weights::map(file, device).map_err(Error::external)

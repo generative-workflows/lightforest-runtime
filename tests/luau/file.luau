@@ -2,7 +2,7 @@ local file = require("@std/file")
 local task = require("@std/task")
 
 local function read(f: file.File)
-    assert(typeof(f) == "File" and table.isfrozen(file) and next(file :: any) == nil)
+    assert(typeof(f) == "File" and table.isfrozen(file) and type(file.open) == "function")
     assert(f:len() == 8)
     assert(buffer.tostring(f:read()) == "abcdefgh")
     assert(buffer.tostring(f:read(0, 1)) == "a")

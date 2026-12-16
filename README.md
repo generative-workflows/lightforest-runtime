@@ -39,6 +39,7 @@ Extension hosts are designed to be long-lived and to have full access to the und
 | Module | Inference | Extension |
 |---|:---:|:---:|
 | `@std/file` | ✓ | ✓ |
+| `@std/fs` | | ✓ |
 | `@std/http` | ✓ | ✓ |
 | `@std/io` | ✓ | ✓ |
 | `@std/json` | ✓ | ✓ |

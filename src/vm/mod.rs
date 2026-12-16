@@ -64,7 +64,7 @@ impl Program {
             .get(entrypoint)
             .context("unknown entrypoint")?;
         self.lua.set_app_data(executor);
-        self.lua.set_app_data(filesystem);
+        self.lua.set_app_data(Arc::new(filesystem));
         if let Some(client) = http {
             self.lua.set_app_data(client);
         }
