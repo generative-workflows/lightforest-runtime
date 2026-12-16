@@ -3,7 +3,7 @@ use mlua::{
     Value,
 };
 
-use crate::runtime::http::{Client, Request, Response};
+use crate::native::http::{Client, Request, Response};
 use crate::vm::scheduler;
 
 impl UserData for Response {

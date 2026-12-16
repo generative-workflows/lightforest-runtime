@@ -7,7 +7,7 @@ use tempfile::{tempdir, tempfile};
 use tokio::runtime::Builder;
 
 use super::{Chunks, Program};
-use crate::file::{File, OpenMode};
+use crate::native::filesystem::{File, OpenMode};
 use crate::runtime::{Executor, Libraries};
 
 fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {

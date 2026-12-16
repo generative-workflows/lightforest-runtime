@@ -1,6 +1,8 @@
+mod file;
+
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Error, ErrorKind};
 use std::path::Path;
 
@@ -9,7 +11,7 @@ use cap_std::{
     fs::{self as cap, Dir, Metadata},
 };
 
-use crate::file::OpenMode;
+pub use file::{File, OpenMode};
 
 /// Access granted to files and directories under one virtual mount.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,7 +78,7 @@ impl FilesystemContext {
     }
 
     /// Open a file for reading using the same path rules as the script.
-    pub fn open(&self, path: &str) -> io::Result<File> {
+    pub fn open(&self, path: &str) -> io::Result<fs::File> {
         open(self, path, OpenMode::Read)
     }
 
@@ -107,7 +109,7 @@ enum Location<'a> {
     Mounted(&'a Dir, &'a str),
 }
 
-pub fn open(ctx: &FilesystemContext, path: &str, mode: OpenMode) -> io::Result<File> {
+pub fn open(ctx: &FilesystemContext, path: &str, mode: OpenMode) -> io::Result<fs::File> {
     let access = if mode == OpenMode::Read {
         FilesystemAccess::ReadOnly
     } else {

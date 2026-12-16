@@ -1,3 +1,5 @@
+mod policy;
+
 use std::io::{self, Error};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
@@ -9,8 +11,9 @@ use tokio::sync::watch;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 
-use crate::io::{ReadStream, WriteStream};
-use crate::runtime::{ProcessPolicy, ProcessRequest};
+use super::io::{ReadStream, WriteStream};
+
+pub use policy::{ProcessPolicy, ProcessRequest};
 
 pub struct Command {
     pub request: ProcessRequest,

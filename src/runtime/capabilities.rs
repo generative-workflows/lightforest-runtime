@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use mlua::{Error, Lua};
 
-use super::{FilesystemContext, ProcessPolicy, Runtime, http::HttpPolicy};
+use super::Runtime;
+use crate::native::filesystem::FilesystemContext;
+use crate::native::http::HttpPolicy;
+use crate::native::process::ProcessPolicy;
 
 /// Grants for one entrypoint call. No access by default.
 #[derive(Default)]

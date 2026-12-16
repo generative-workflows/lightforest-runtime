@@ -10,8 +10,8 @@ use mlua::{
 };
 
 use super::io::input;
-use crate::process::{self, Command, Output, Spawned};
-use crate::runtime::{Executor, ProcessPolicy, ProcessRequest};
+use crate::native::process::{self, Command, Output, ProcessPolicy, ProcessRequest, Spawned};
+use crate::runtime::Executor;
 use crate::vm::scheduler;
 
 fn string(value: Value) -> Result<String> {

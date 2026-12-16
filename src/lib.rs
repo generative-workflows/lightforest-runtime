@@ -9,19 +9,16 @@
 //! # Ok::<(), anyhow::Error>(())
 //! ```
 
-mod file;
-mod io;
-mod process;
+mod native;
 mod runtime;
 mod stdlib;
 mod vm;
 
 pub use mlua;
-pub use runtime::http::{HttpAccess, HttpHeaders, HttpPolicy, Origin};
-pub use runtime::{
-    CallContext, Capabilities, FilesystemAccess, FilesystemContext, Library, Module, ProcessPolicy,
-    ProcessRequest, Runtime, RuntimeBuilder,
-};
+pub use native::filesystem::{FilesystemAccess, FilesystemContext};
+pub use native::http::{HttpAccess, HttpHeaders, HttpPolicy, Origin};
+pub use native::process::{ProcessPolicy, ProcessRequest};
+pub use runtime::{CallContext, Capabilities, Library, Module, Runtime, RuntimeBuilder};
 
 #[doc(hidden)]
 pub use runtime::embedded as __embedded;

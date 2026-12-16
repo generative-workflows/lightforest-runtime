@@ -2,7 +2,7 @@ use mlua::{
     Error, IntoLua, Lua, MetaMethod, Result, UserData, UserDataFields, UserDataMethods, Value,
 };
 
-use crate::io::{ReadStream, WriteStream};
+use crate::native::io::{ReadStream, WriteStream};
 
 pub const MAX_BUFFER_SIZE: usize = 1 << 30;
 

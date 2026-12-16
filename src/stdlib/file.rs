@@ -7,8 +7,8 @@ use mlua::{
 
 use super::fs::{blocking, string, with_filesystem};
 use super::io::{Bytes, MAX_BUFFER_SIZE, input};
-use crate::file::{File, OpenMode};
-use crate::runtime::{Executor, filesystem};
+use crate::native::filesystem::{self, File, OpenMode};
+use crate::runtime::Executor;
 use crate::vm::scheduler;
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;

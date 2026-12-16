@@ -1,23 +1,18 @@
 mod capabilities;
 mod library;
 mod module;
-mod process;
-
-pub mod filesystem;
-pub mod http;
 
 use std::sync::Arc;
 
 use anyhow::Result;
-use http::Pool;
 use once_cell::sync::OnceCell;
 use tokio::runtime::{self, Builder, Handle};
 
+use crate::native::http::{self, Pool};
+
 pub use capabilities::{CallContext, Capabilities};
-pub use filesystem::{FilesystemAccess, FilesystemContext};
 pub use library::{Libraries, Library, embedded, valid_component};
 pub use module::Module;
-pub use process::{ProcessPolicy, ProcessRequest};
 
 /// Lazily shared by network requests, file reads, and subprocesses.
 #[derive(Default)]

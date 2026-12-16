@@ -4,7 +4,8 @@ use std::sync::Arc;
 use mlua::{Error, IntoLua, Lua, Result, Table, Value};
 
 use super::file::checked_size;
-use crate::runtime::{CallContext, Executor, FilesystemContext, filesystem};
+use crate::native::filesystem::{self, FilesystemContext};
+use crate::runtime::{CallContext, Executor};
 use crate::vm::scheduler;
 
 pub fn string(value: Value) -> Result<String> {
