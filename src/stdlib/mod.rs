@@ -1,8 +1,10 @@
 mod device;
 mod file;
 mod http;
+mod io;
 mod json;
 mod kernels;
+mod process;
 mod safetensors;
 mod task;
 mod tensor;
@@ -20,7 +22,8 @@ pub fn install_context(lua: &Lua, mode: Mode) {
 
 pub fn available(mode: Mode, library: &str) -> bool {
     match library {
-        "file" | "http" | "json" | "task" => true,
+        "file" | "http" | "io" | "json" | "task" => true,
+        "process" => mode == Mode::Extension,
         "checkpoint" | "cuda" | "device" | "nn" | "safetensors" | "tensor" => {
             mode == Mode::Inference
         }
@@ -39,6 +42,7 @@ pub fn module(lua: &Lua, name: &str) -> Result<Option<Table>> {
         "@std/device" => device::module(lua)?,
         "@std/http" => http::module(lua)?,
         "@std/json" => json::module(lua)?,
+        "@std/process" => process::module(lua)?,
         "@std/task" => task::module(lua)?,
         "@std/tensor" => tensor::module(lua)?,
         "@std/tensor/kernels/nvfp4" => kernels::nvfp4(lua)?,

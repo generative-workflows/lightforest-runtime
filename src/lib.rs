@@ -10,6 +10,8 @@
 //! ```
 
 mod file;
+mod io;
+mod process;
 mod runtime;
 mod safetensors;
 mod stdlib;

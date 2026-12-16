@@ -40,6 +40,7 @@ Extension hosts are designed to be long-lived and to have full access to the und
 |---|:---:|:---:|
 | `@std/file` | ✓ | ✓ |
 | `@std/http` | ✓ | ✓ |
+| `@std/io` | ✓ | ✓ |
 | `@std/json` | ✓ | ✓ |
 | `@std/task` | ✓ | ✓ |
 | `@std/checkpoint` | ✓ | |
@@ -48,6 +49,7 @@ Extension hosts are designed to be long-lived and to have full access to the und
 | `@std/nn` | ✓ | |
 | `@std/safetensors` | ✓ | |
 | `@std/tensor` | ✓ | |
+| `@std/process` | | ✓ |
 
 Submodules follow their parent library's availability. In both modes, the host's
 HTTP policy controls which requests are allowed.

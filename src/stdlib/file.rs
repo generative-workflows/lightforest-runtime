@@ -2,15 +2,13 @@
 
 use std::sync::Arc;
 
-use mlua::{
-    Error, IntoLua, Lua, MetaMethod, Result, UserData, UserDataFields, UserDataMethods, Value,
-};
+use mlua::{Error, MetaMethod, Result, UserData, UserDataFields, UserDataMethods, Value};
 
+use super::io::{Bytes, MAX_BUFFER_SIZE};
 use crate::file::File;
 use crate::runtime::Executor;
 use crate::vm::scheduler;
 
-const MAX_BUFFER_SIZE: usize = 1 << 30;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 fn argument(value: Value, name: &str) -> Result<Option<u64>> {
@@ -23,15 +21,6 @@ fn argument(value: Value, name: &str) -> Result<Option<u64>> {
         _ => Err(Error::runtime(format!(
             "invalid file read {name}: expected a non-negative integer"
         ))),
-    }
-}
-
-// Convert on the VM thread after the await, without retaining the VM in the future.
-struct Bytes(Vec<u8>);
-
-impl IntoLua for Bytes {
-    fn into_lua(self, lua: &Lua) -> Result<Value> {
-        Ok(Value::Buffer(lua.create_buffer(self.0)?))
     }
 }
 

@@ -71,3 +71,39 @@ end
 
 declare extern type Task with
 end
+
+declare extern type ReadStream with
+    --[[ Returns up to maxBytes bytes as data arrives, or nil at EOF. ]]
+    function read(self, maxBytes: number): buffer?
+    --[[ Yields until the requested byte count is available. Raises on premature EOF. ]]
+    function readExactly(self, count: number): buffer
+    --[[ Strips LF or CRLF. Returns a final unterminated line before nil at EOF. ]]
+    function readLine(self): string?
+end
+
+declare extern type WriteStream with
+    --[[ Yields until all bytes have been written. ]]
+    function write(self, data: string | buffer): ()
+    --[[ Closes the stream, signalling EOF. Safe to repeat. ]]
+    function close(self): ()
+end
+
+export type NativeReadStream = ReadStream
+export type NativeWriteStream = WriteStream
+
+export type ProcessStatus = {
+    ok: boolean,
+    exitCode: number?,
+}
+
+declare extern type Child with
+    read stdin: WriteStream
+    read stdout: ReadStream
+    read stderr: ReadStream
+    --[[ Waits for exit without closing stdin. Cancelling a wait leaves the child running. ]]
+    function wait(self): ProcessStatus
+    --[[ Forcibly terminates the child and waits for its exit. Safe to repeat. ]]
+    function kill(self): ProcessStatus
+end
+
+export type NativeChild = Child

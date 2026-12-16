@@ -15,7 +15,7 @@ pub use context::Context;
 pub use filesystem::FilesystemContext;
 pub use module::{Mode, Module};
 
-/// Lazily shared by network requests and blocking file reads.
+/// Lazily shared by network requests, file reads, and subprocesses.
 #[derive(Default)]
 pub struct Executor(OnceCell<runtime::Runtime>);
 
