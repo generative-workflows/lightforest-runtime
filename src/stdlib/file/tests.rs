@@ -6,29 +6,38 @@ use std::time::Duration;
 use tempfile::{tempdir, tempfile};
 use tokio::runtime::Builder;
 
-use super::{Chunks, Program};
 use crate::native::filesystem::{File, OpenMode};
-use crate::runtime::{Executor, Libraries};
+use crate::runtime::{Capabilities, Executor, Library, Runtime};
 
 fn run(entrypoint: &str, file: File, executor: Arc<Executor>) {
+    let fixtures = Library::new()
+        .source("cases", include_str!("../../../tests/luau/file.luau"))
+        .native("input", move |lua| {
+            lua.set_app_data(executor.clone());
+            let input = lua.create_table()?;
+            input.set("file", file.clone())?;
+            Ok(input)
+        });
     let root = tempdir().unwrap();
     fs::write(
         root.path().join("init.luau"),
-        include_str!("../../tests/luau/file.luau"),
+        format!(
+            r#"
+            local cases = require("@test/cases")
+            return {{ run = function()
+                cases.{entrypoint}(require("@test/input").file)
+            end }}
+        "#
+        ),
     )
     .unwrap();
-    let mut program = Program::load(
-        &Chunks::compile(root.path()).unwrap(),
-        Libraries::compile(Vec::new()).unwrap(),
-    )
-    .unwrap();
-    let entry = program.functions.get_mut(entrypoint).unwrap();
-    *entry = entry.bind(file).unwrap();
-    program
-        .run(entrypoint, |lua| {
-            lua.set_app_data(executor);
-            Ok(())
-        })
+    Runtime::builder()
+        .library("test", fixtures)
+        .build()
+        .unwrap()
+        .load_module(root.path())
+        .unwrap()
+        .run(Capabilities::new(), "run")
         .unwrap();
 }
 

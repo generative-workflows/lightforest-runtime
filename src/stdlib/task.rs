@@ -1,6 +1,6 @@
 use mlua::{Lua, MetaMethod, Result, Table, UserData, UserDataFields, UserDataRef};
 
-use crate::vm::scheduler::{self, Task};
+use crate::runtime::scheduler::{self, Task};
 
 impl UserData for Task {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {

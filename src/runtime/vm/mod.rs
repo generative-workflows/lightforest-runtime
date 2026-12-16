@@ -1,4 +1,5 @@
 mod chunks;
+mod library;
 mod resolver;
 
 pub mod scheduler;
@@ -11,9 +12,8 @@ use mlua::{Function, Lua, Table, Value};
 
 use scheduler::Scheduler;
 
-use crate::runtime::Libraries;
-
-pub use chunks::{Bytecode, Chunks};
+pub use chunks::Chunks;
+pub use library::{Libraries, Library, embedded};
 
 pub struct Program {
     lua: Lua,
@@ -60,6 +60,3 @@ impl Program {
         Ok(self.scheduler.run(&self.lua, function)?)
     }
 }
-
-#[cfg(test)]
-mod tests;

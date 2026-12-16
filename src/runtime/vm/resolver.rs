@@ -3,7 +3,7 @@ use std::sync::Arc;
 use mlua::{Error, Function, Lua, Result, Table, Value};
 
 use super::Chunks;
-use crate::runtime::{Libraries, valid_component};
+use super::library::{Libraries, valid_component};
 
 /// Every VM has one cache shared by local modules and registered libraries.
 #[derive(Clone)]

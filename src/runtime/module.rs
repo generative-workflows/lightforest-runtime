@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use super::vm::{Chunks, Program};
 use super::{Capabilities, Runtime, capabilities};
-use crate::vm::{Chunks, Program};
 
 /// An immutable snapshot of a Luau module bound to its originating runtime.
 /// Clones share code and libraries. Each call gets its own VM.

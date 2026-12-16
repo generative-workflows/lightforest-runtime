@@ -1,6 +1,6 @@
 mod capabilities;
-mod library;
 mod module;
+mod vm;
 
 use std::sync::Arc;
 
@@ -9,10 +9,17 @@ use once_cell::sync::OnceCell;
 use tokio::runtime::{self, Builder, Handle};
 
 use crate::native::http::{self, Pool};
+use crate::stdlib;
+use vm::Libraries;
 
 pub use capabilities::{CallContext, Capabilities};
-pub use library::{Libraries, Library, embedded, valid_component};
 pub use module::Module;
+pub use vm::{Library, embedded, scheduler};
+
+fn compile_libraries(extra: Vec<(String, Library)>) -> Result<Arc<Libraries>> {
+    let standard = ("std".to_owned(), stdlib::library());
+    Libraries::compile(std::iter::once(standard).chain(extra))
+}
 
 /// Lazily shared by network requests, file reads, and subprocesses.
 #[derive(Default)]
@@ -68,7 +75,7 @@ impl Runtime {
     fn libraries(&self) -> Result<Arc<Libraries>> {
         self.0
             .libraries
-            .get_or_try_init(|| Libraries::compile(Vec::new()))
+            .get_or_try_init(|| compile_libraries(Vec::new()))
             .cloned()
     }
 
@@ -94,7 +101,7 @@ impl RuntimeBuilder {
     /// Validate all names and compile the library sources.
     pub fn build(self) -> Result<Runtime> {
         Ok(Runtime(Arc::new(RuntimeInner {
-            libraries: OnceCell::with_value(Libraries::compile(self.libraries)?),
+            libraries: OnceCell::with_value(compile_libraries(self.libraries)?),
             ..Default::default()
         })))
     }

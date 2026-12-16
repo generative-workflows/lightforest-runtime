@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::sync::Arc;
 
 use mlua::{
@@ -8,8 +11,7 @@ use mlua::{
 use super::fs::{blocking, string, with_filesystem};
 use super::io::{Bytes, MAX_BUFFER_SIZE, input};
 use crate::native::filesystem::{self, File, OpenMode};
-use crate::runtime::Executor;
-use crate::vm::scheduler;
+use crate::runtime::{Executor, scheduler};
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 

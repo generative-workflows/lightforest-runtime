@@ -4,8 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, ensure};
 use mlua::{Error, Lua, Table};
 
-use crate::stdlib;
-use crate::vm::Bytecode;
+use super::chunks::Bytecode;
 
 type Factory = Box<dyn Fn(&Lua) -> mlua::Result<Table> + Send + Sync>;
 type Initializer = Box<dyn Fn(&Lua) -> mlua::Result<()> + Send + Sync>;
@@ -80,11 +79,10 @@ fn qualified(namespace: &str, path: &str) -> Result<String> {
 }
 
 impl Libraries {
-    pub fn compile(extra: Vec<(String, Library)>) -> Result<Arc<Self>> {
+    pub fn compile(entries: impl IntoIterator<Item = (String, Library)>) -> Result<Arc<Self>> {
         let mut libraries = Self::default();
         let mut names = HashSet::new();
-        let standard = ("std".to_owned(), stdlib::library());
-        for (namespace, library) in std::iter::once(standard).chain(extra) {
+        for (namespace, library) in entries {
             ensure!(
                 valid_component(&namespace) && !matches!(namespace.as_str(), "lib" | "self"),
                 "invalid library namespace: {namespace}"

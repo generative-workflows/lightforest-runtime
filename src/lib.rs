@@ -12,7 +12,6 @@
 mod native;
 mod runtime;
 mod stdlib;
-mod vm;
 
 pub use mlua;
 pub use native::filesystem::{FilesystemAccess, FilesystemContext};

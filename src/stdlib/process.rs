@@ -11,8 +11,7 @@ use mlua::{
 
 use super::io::input;
 use crate::native::process::{self, Command, Output, ProcessPolicy, ProcessRequest, Spawned};
-use crate::runtime::Executor;
-use crate::vm::scheduler;
+use crate::runtime::{Executor, scheduler};
 
 fn string(value: Value) -> Result<String> {
     let Value::String(s) = value else {

@@ -5,8 +5,7 @@ use mlua::{Error, IntoLua, Lua, Result, Table, Value};
 
 use super::file::checked_size;
 use crate::native::filesystem::{self, FilesystemContext};
-use crate::runtime::{CallContext, Executor};
-use crate::vm::scheduler;
+use crate::runtime::{CallContext, Executor, scheduler};
 
 pub fn string(value: Value) -> Result<String> {
     let Value::String(s) = value else {
