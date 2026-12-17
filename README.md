@@ -41,7 +41,9 @@ Child processes run with the host's permissions and can access resources outside
 these grants.
 
 Calls share state. Background tasks make progress during `call()`, `run_until()`
-and `run_until_idle()`. Drop the instance to cancel outstanding tasks.
+and `run_until_idle()`. Dropping a pending call discards its result. Its coroutine
+can still resume the next time the host drives the instance. Drop the instance
+to cancel outstanding tasks.
 For hot reload, instantiate the replacement before retiring the previous instance.
 
 Run the inference example with `cargo run -p lightforest-inference --example 01-hello-world`.

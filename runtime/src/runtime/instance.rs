@@ -84,8 +84,9 @@ impl Instance {
     }
 
     /// Call a function from this instance with coroutine scheduling. Direct
-    /// mlua calls bypass the scheduler and watchdog. Dropping a pending call invalidates
-    /// the instance, which must then be discarded.
+    /// mlua calls bypass the scheduler and watchdog. Dropping a pending call
+    /// detaches its coroutine. It can resume and produce side effects the next
+    /// time the instance is driven, but its return value is discarded.
     pub async fn call<R: FromLuaMulti>(
         &mut self,
         function: Function,

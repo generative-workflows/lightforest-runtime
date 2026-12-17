@@ -1,0 +1,13 @@
+[package]
+name = "lightforest-scheduler"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+mlua = { version = "0.12.3", features = ["luau", "async", "error-send"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+futures-lite = "2"

@@ -8,8 +8,8 @@ anyhow = "1"
 async-trait = "0.1"
 cap-std = "4"
 include_dir = "0.7"
+lightforest-scheduler = { path = "../scheduler" }
 mlua = { version = "0.12.3", features = ["luau", "error-send", "async"] }
-mlua-luau-scheduler = "0.3.1"
 once_cell = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde_json = "1"

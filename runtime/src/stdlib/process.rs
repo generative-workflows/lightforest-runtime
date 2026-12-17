@@ -1,17 +1,16 @@
+use super::io::input;
+use crate::native::process::{self, Command, Output, ProcessPolicy, ProcessRequest, Spawned};
+use crate::runtime::Executor;
+use lightforest_scheduler::cancellation_token;
+use mlua::{
+    AnyUserData, Error, IntoLua, Lua, MetaMethod, Result, Table, UserData, UserDataFields,
+    UserDataMethods, Value,
+};
 use std::collections::HashMap;
 use std::io;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
-
-use mlua::{
-    AnyUserData, Error, IntoLua, Lua, MetaMethod, Result, Table, UserData, UserDataFields,
-    UserDataMethods, Value,
-};
-
-use super::io::input;
-use crate::native::process::{self, Command, Output, ProcessPolicy, ProcessRequest, Spawned};
-use crate::runtime::{Executor, scheduler};
 
 fn string(value: Value) -> Result<String> {
     let Value::String(s) = value else {
@@ -89,7 +88,7 @@ where
         .ok_or_else(|| Error::runtime("process access denied"))?
         .clone();
     let operation = start(Command { request, policy });
-    let token = scheduler::token(&lua)?;
+    let token = cancellation_token(&lua)?;
     drop(lua);
     // Cancelling a Luau task can stop polling its future. Observe cancellation
     // on Tokio itself so a pending run drops its child promptly.

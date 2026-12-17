@@ -1,17 +1,16 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-
+use super::fs::{blocking, string, with_filesystem};
+use super::io::{Bytes, MAX_BUFFER_SIZE, input};
+use crate::native::filesystem::{self, File, OpenMode};
+use crate::runtime::Executor;
+use lightforest_scheduler::cancellation_token;
 use mlua::{
     Error, IntoLua, Lua, MetaMethod, Result, Table, UserData, UserDataFields, UserDataMethods,
     Value,
 };
-
-use super::fs::{blocking, string, with_filesystem};
-use super::io::{Bytes, MAX_BUFFER_SIZE, input};
-use crate::native::filesystem::{self, File, OpenMode};
-use crate::runtime::{Executor, scheduler};
+use std::sync::Arc;
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -83,7 +82,7 @@ impl UserData for Handle {
         methods.add_async_method("write", |lua, handle, data| async move {
             let file = handle.file()?.clone();
             let bytes = input(data)?;
-            let token = scheduler::token(&lua)?;
+            let token = cancellation_token(&lua)?;
             let executor = lua
                 .app_data_ref::<Arc<Executor>>()
                 .ok_or_else(|| Error::runtime("file writes unavailable during initialization"))?

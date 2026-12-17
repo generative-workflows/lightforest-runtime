@@ -1,10 +1,9 @@
+use crate::native::http::{Client, Request, Response};
+use lightforest_scheduler::cancellation_token;
 use mlua::{
     Error, Lua, LuaString, MetaMethod, Result, Table, UserData, UserDataFields, UserDataMethods,
     Value,
 };
-
-use crate::native::http::{Client, Request, Response};
-use crate::runtime::scheduler;
 
 impl UserData for Response {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
@@ -54,7 +53,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
                 .app_data_ref::<Client>()
                 .ok_or_else(|| Error::runtime("HTTP disabled"))?
                 .clone();
-            let token = scheduler::token(&lua)?;
+            let token = cancellation_token(&lua)?;
             drop(lua);
             client
                 .request(request, token)

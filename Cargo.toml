@@ -1,4 +1,4 @@
 [workspace]
 resolver = "3"
-members = ["dist", "inference", "runtime"]
-default-members = ["runtime", "dist"]
+members = ["dist", "inference", "runtime", "scheduler"]
+default-members = ["runtime", "scheduler", "dist"]

@@ -1,8 +1,8 @@
+use futures_lite::future::poll_once;
+use lightforest_runtime::{InstanceConfig, Library, Module, Runtime, mlua};
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
-
-use lightforest_runtime::{InstanceConfig, Library, Module, Runtime, mlua};
 use tempfile::tempdir;
 use tokio::sync::{Barrier, Notify};
 use tokio::time::{sleep, timeout};
@@ -232,28 +232,61 @@ async fn multiple_instances_share_a_worker_and_only_running_time_counts() -> any
 }
 
 #[tokio::test]
-async fn abandoning_a_call_prevents_reuse_and_drop_releases_the_vm() -> anyhow::Result<()> {
-    let library = Library::new().native("worker", |lua| {
-        let table = lua.create_table()?;
-        table.set(
-            "pause",
-            lua.create_async_function(|_, ()| std::future::pending::<mlua::Result<()>>())?,
-        )?;
-        Ok(table)
+async fn dropping_a_pending_call_detaches_it_and_keeps_the_instance_usable() -> anyhow::Result<()> {
+    let release = Arc::new(Notify::new());
+    let library = Library::new().native("worker", {
+        let release = release.clone();
+        move |lua| {
+            let table = lua.create_table()?;
+            let release = release.clone();
+            table.set(
+                "pause",
+                lua.create_async_function(move |_, ()| {
+                    let release = release.clone();
+                    async move {
+                        release.notified().await;
+                        Ok(())
+                    }
+                })?,
+            )?;
+            Ok(table)
+        }
     });
     let module = compile_in(
         Runtime::builder().library("test", library).build()?,
-        "return {pause = require('@test/worker').pause, ok = function() return true end}",
+        r#"
+        local pause = require("@test/worker").pause
+        local count = 0
+        return {
+            work = function()
+                count += 1
+                pause()
+                count += 1
+                return "discard me"
+            end,
+            count = function() return count end,
+        }
+    "#,
     );
     let mut instance = module.instantiate(InstanceConfig::new())?;
     let exports = instance.exports();
-    assert!(
-        futures_lite::future::poll_once(instance.call::<()>(exports.get("pause")?, ()))
-            .await
-            .is_none()
-    );
-    assert!(instance.call::<bool>(exports.get("ok")?, ()).await.is_err());
-    assert!(instance.run_until_idle().await.is_err());
+    for n in [0, 2] {
+        assert!(
+            poll_once(instance.call::<String>(exports.get("work")?, ()))
+                .await
+                .is_none()
+        );
+        assert_eq!(
+            instance.call::<i32>(exports.get("count")?, ()).await?,
+            n + 1
+        );
+        release.notify_one();
+        timeout(Duration::from_secs(2), instance.run_until_idle()).await??;
+        assert_eq!(
+            instance.call::<i32>(exports.get("count")?, ()).await?,
+            n + 2
+        );
+    }
     drop(instance);
     assert!(exports.weak_lua().try_upgrade().is_none());
     Ok(())
@@ -319,5 +352,34 @@ async fn nested_coroutines_share_their_callers_execution_limit() -> anyhow::Resu
         .await
         .unwrap_err();
     assert!(err.to_string().contains("execution limit"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn dropping_the_instance_releases_a_detached_call_still_awaiting_io() -> anyhow::Result<()> {
+    let library = Library::new().native("worker", |lua| {
+        let table = lua.create_table()?;
+        table.set(
+            "pause",
+            lua.create_async_function(|lua, ()| async move {
+                std::future::pending::<()>().await;
+                lua.create_table()
+            })?,
+        )?;
+        Ok(table)
+    });
+    let module = compile_in(
+        Runtime::builder().library("test", library).build()?,
+        "return require('@test/worker')",
+    );
+    let mut instance = module.instantiate(InstanceConfig::new())?;
+    let exports = instance.exports();
+    assert!(
+        poll_once(instance.call::<()>(exports.get("pause")?, ()))
+            .await
+            .is_none()
+    );
+    drop(instance);
+    assert!(exports.weak_lua().try_upgrade().is_none());
     Ok(())
 }

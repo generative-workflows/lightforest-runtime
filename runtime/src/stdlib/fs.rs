@@ -1,11 +1,10 @@
-use std::io;
-use std::sync::Arc;
-
-use mlua::{Error, IntoLua, Lua, Result, Table, Value};
-
 use super::file::checked_size;
 use crate::native::filesystem::{self, FilesystemContext};
-use crate::runtime::{Executor, InstanceContext, scheduler};
+use crate::runtime::{Executor, InstanceContext};
+use lightforest_scheduler::cancellation_token;
+use mlua::{Error, IntoLua, Lua, Result, Table, Value};
+use std::io;
+use std::sync::Arc;
 
 pub fn string(value: Value) -> Result<String> {
     let Value::String(s) = value else {
@@ -18,7 +17,7 @@ pub async fn blocking<T: Send + 'static>(
     lua: Lua,
     operation: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T> {
-    let token = scheduler::token(&lua)?;
+    let token = cancellation_token(&lua)?;
     let cancelled = token.clone();
     let job = lua
         .app_data_ref::<Arc<Executor>>()

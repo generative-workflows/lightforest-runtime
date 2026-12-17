@@ -3,23 +3,20 @@ mod interrupt;
 mod library;
 mod resolver;
 
-pub mod scheduler;
-
+use interrupt::Interrupt;
+use lightforest_scheduler::Scheduler;
+use mlua::{FromLuaMulti, Function, InterruptHandle, IntoLuaMulti, Lua, Result, Table};
 use std::sync::Arc;
 use std::time::Duration;
-
-use mlua::{FromLuaMulti, Function, InterruptHandle, IntoLuaMulti, Lua, Result, Table};
 use tokio::runtime::Handle;
-
-use interrupt::Interrupt;
-use scheduler::Scheduler;
 
 pub use chunks::Chunks;
 pub use library::{Libraries, Library, embedded};
 
 pub struct Vm {
-    lua: Lua,
+    // Close suspended threads before the original Lua handle collects garbage.
     scheduler: Scheduler,
+    lua: Lua,
     exports: Table,
     interrupt: Interrupt,
 }
@@ -31,13 +28,10 @@ impl Vm {
         limit: Option<(&Handle, Duration)>,
     ) -> Result<Self> {
         let lua = Lua::new();
-        // The scheduler enables JIT support in mlua. Interpret cached bytecode
-        // to avoid generating machine code for every new instance.
-        lua.enable_jit(false);
         let interrupt = Interrupt::install(&lua, limit);
         interrupt.enter(|| libraries.initialize(&lua))??;
         resolver::install(&lua, chunks.clone(), libraries)?;
-        let (scheduler, functions) = Scheduler::install(&lua)?;
+        let scheduler = Scheduler::new(&lua)?;
         lua.sandbox(true)?;
         let exports = interrupt.enter(|| {
             chunks
@@ -47,7 +41,6 @@ impl Vm {
                 .call::<Table>(())
         })??;
         interrupt.start_scheduling(&lua);
-        scheduler.enable_tasks(&lua, functions);
         Ok(Self {
             lua,
             scheduler,
@@ -79,7 +72,11 @@ impl Vm {
     ) -> Result<R> {
         let values = self
             .interrupt
-            .drive(self.scheduler.call(&self.lua, function, args))
+            .drive(async {
+                let args = args.into_lua_multi(&self.lua)?;
+                let task = self.scheduler.spawn(function, args)?;
+                self.scheduler.drive(&task).await
+            })
             .await?;
         self.lua.unpack_multi(values)
     }

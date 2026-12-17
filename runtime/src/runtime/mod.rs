@@ -3,20 +3,18 @@ mod instance;
 mod module;
 mod vm;
 
-use std::sync::Arc;
-
-use anyhow::Result;
-use once_cell::sync::OnceCell;
-use tokio::runtime::{self, Builder, Handle};
-
 use crate::native::http::{self, Pool};
 use crate::stdlib;
+use anyhow::Result;
+use once_cell::sync::OnceCell;
+use std::sync::Arc;
+use tokio::runtime::{self, Builder, Handle};
 use vm::Libraries;
 
 pub use capabilities::{Capabilities, InstanceContext};
 pub use instance::{Instance, InstanceConfig};
 pub use module::Module;
-pub use vm::{Library, embedded, scheduler};
+pub use vm::{Library, embedded};
 
 fn compile_libraries(extra: Vec<(String, Library)>) -> Result<Arc<Libraries>> {
     let standard = ("std".to_owned(), stdlib::library());
