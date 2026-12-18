@@ -206,6 +206,14 @@ pub fn copy(ctx: &FilesystemContext, from: &str, to: &str) -> io::Result<()> {
     let target = ctx.resolve(to, FilesystemAccess::ReadWrite)?;
     match (source, target) {
         (Location::Host(src), Location::Host(dst)) => fs::copy(src, dst)?,
+        // The fclonefileat fast path in cap-std 4.0.3 can follow symlinks outside
+        // the mount. Open the parent under the mount and pass only the filename.
+        #[cfg(target_vendor = "apple")]
+        (Location::Mounted(a, src), Location::Mounted(b, dst))
+            if let Some((parent, name)) = dst.rsplit_once('/') =>
+        {
+            a.copy(src, &b.open_dir(parent)?, name)?
+        }
         (Location::Mounted(a, src), Location::Mounted(b, dst)) => a.copy(src, b, dst)?,
         _ => {
             return Err(Error::new(
