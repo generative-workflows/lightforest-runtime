@@ -104,6 +104,28 @@ Tensor load_bytes(rust::Slice<const uint8_t> data, Shape shape, DType stored, DT
     return wrap(t.to(as_device(placement), scalar(target)));
 }
 
+// The destination is a fresh HWC or THWC tensor. Fill one picture at a time.
+void copy_pixels(Handle& out, size_t index, rust::Slice<const uint8_t> bytes) {
+    TORCH_CHECK(out.is_cpu() && out.is_contiguous() && (out.dim() == 3 || out.dim() == 4));
+    const size_t frames = out.dim() == 3 ? 1 : out.size(0);
+    TORCH_CHECK(index < frames);
+    const size_t count = out.numel() / frames;
+    if (out.scalar_type() == at::kInt) {
+        // Unsigned 16-bit channels widen exactly, with no rescaling.
+        TORCH_CHECK(bytes.size() == count * sizeof(uint16_t));
+        auto* dst = out.data_ptr<int32_t>() + index * count;
+        for (size_t i = 0; i < count; ++i) {
+            uint16_t value;
+            std::memcpy(&value, bytes.data() + i * sizeof(value), sizeof(value));
+            dst[i] = value;
+        }
+    } else {
+        TORCH_CHECK(bytes.size() == out.nbytes() / frames);
+        auto* dst = static_cast<uint8_t*>(out.data_ptr()) + index * bytes.size();
+        std::memcpy(dst, bytes.data(), bytes.size());
+    }
+}
+
 template<class T>
 static rust::Vec<T> copy_array(at::ArrayRef<T> input) {
     rust::Vec<T> result;

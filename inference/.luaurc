@@ -1,4 +1,4 @@
 {
     "languageMode": "strict",
-    "aliases": { "inference": "./luau" }
+    "aliases": { "inference": "./luau", "media": "../media-luau/luau" }
 }

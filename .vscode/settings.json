@@ -3,6 +3,7 @@
     "luau-lsp.fflags.enableNewSolver": true,
     "luau-lsp.types.definitionFiles": {
         "@lightforest": "runtime/std.d.luau",
+        "@media": "media-luau/media.d.luau",
         "@inference": "inference/inference.d.luau"
     }
 }

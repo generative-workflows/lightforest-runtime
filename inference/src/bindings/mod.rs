@@ -1,5 +1,7 @@
 mod device;
 mod kernels;
+#[cfg(feature = "media")]
+mod media;
 mod safetensors;
 mod tensor;
 

@@ -6,10 +6,10 @@ use lightforest_runtime::{
 use tempfile::tempdir;
 
 fn runtime() -> Runtime {
-    Runtime::builder()
-        .library("inference", lightforest_inference::library())
-        .build()
-        .unwrap()
+    let builder = Runtime::builder().library("inference", lightforest_inference::library());
+    #[cfg(feature = "media")]
+    let builder = builder.library("media", lightforest_media_luau::library());
+    builder.build().unwrap()
 }
 
 fn call(module: &Module, grants: Capabilities, name: &str) {
@@ -39,6 +39,24 @@ fn fixtures() -> Capabilities {
 #[test]
 fn embedded_modules_and_tensor_operations() {
     run(include_str!("luau/tensor.luau"), Capabilities::new());
+}
+
+#[cfg(feature = "media")]
+#[test]
+fn media_constructors() {
+    run(include_str!("luau/media.luau"), Capabilities::new());
+}
+
+#[cfg(not(feature = "media"))]
+#[test]
+fn media_constructors_are_optional() {
+    run(
+        r#"
+        local tensor = require("@inference/tensor")
+        assert(tensor.fromImage == nil and tensor.fromVideo == nil and tensor.fromAudio == nil)
+    "#,
+        Capabilities::new(),
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # Lightforest Runtime
 
-`lightforest-runtime` embeds Luau in Rust. The optional `lightforest-inference`
-crate provides CPU and CUDA tensor operations through LibTorch.
+`lightforest-runtime` embeds Luau in Rust. Optional libraries provide FFmpeg
+media I/O and CPU and CUDA tensor operations through LibTorch.
 
 ## Why Luau?
 
@@ -33,6 +33,7 @@ Use `call()` to run exported functions with coroutine scheduling.
 | Library | Modules |
 |---|---|
 | `@std` | `file`, `fs`, `http`, `io`, `json`, `process`, `task` |
+| `@media` (optional) | `image`, `video`, `audio` |
 | `@inference` (optional) | `checkpoint`, `cuda`, `device`, `nn`, `safetensors`, `tensor` |
 
 The host grants filesystem, HTTP and process access per instance through
@@ -47,3 +48,26 @@ to cancel outstanding tasks.
 For hot reload, instantiate the replacement before retiring the previous instance.
 
 Run the inference example with `cargo run -p lightforest-inference --example 01-hello-world`.
+
+## Media and inference
+
+Register `lightforest_media_luau::library()` under `media` to enable image,
+video and audio decoding from Luau buffers or paths on the instance's filesystem.
+This library requires FFmpeg. Writers return encoded buffers.
+
+Enable the `media` feature on `lightforest-inference` to add
+`tensor.fromImage`, `tensor.fromVideo` and `tensor.fromAudio`. These copy into
+contiguous CPU tensors, preserving sample values and widening unsigned 16-bit
+pixels to `i32`. Color and timing information stay with the image and reader.
+
+```luau
+local video = require("@media/video")
+local tensor = require("@inference/tensor")
+
+return {
+    sample = function(path: string)
+        local movie = video.reader(path):intoIndexed()
+        return tensor.fromVideo(movie:batch({1, 12, 24}))
+    end,
+}
+```

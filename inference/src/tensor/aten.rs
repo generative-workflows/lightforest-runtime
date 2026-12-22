@@ -133,6 +133,8 @@ mod ffi {
             target: DType,
             device: Placement,
         ) -> Result<UniquePtr<Handle>>;
+        #[cfg(feature = "media")]
+        fn copy_pixels(output: Pin<&mut Handle>, index: usize, bytes: &[u8]) -> Result<()>;
         fn sizes(t: &Handle) -> Result<Vec<i64>>;
         fn strides(t: &Handle) -> Result<Vec<i64>>;
         fn offset(t: &Handle) -> Result<i64>;
@@ -286,6 +288,10 @@ impl AtenTensor {
             target,
             device.into(),
         )?)
+    }
+    #[cfg(feature = "media")]
+    pub fn copy_pixels(&mut self, index: usize, bytes: &[u8]) -> Result<()> {
+        Ok(ffi::copy_pixels(self.0.pin_mut(), index, bytes)?)
     }
     pub fn sizes(&self) -> Result<Vec<i64>> {
         Ok(ffi::sizes(&self.0)?)

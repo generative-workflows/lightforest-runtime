@@ -28,6 +28,7 @@ Tensor arange(double, double, double, DType, Placement);
 DType dtype(const Handle&);
 Tensor from_values(rust::Slice<const double>, DType, Placement);
 Tensor load_bytes(rust::Slice<const uint8_t>, Shape, DType, DType, Placement);
+void copy_pixels(Handle&, size_t, rust::Slice<const uint8_t>);
 rust::Vec<int64_t> sizes(const Handle&);
 rust::Vec<int64_t> strides(const Handle&);
 int64_t offset(const Handle&);

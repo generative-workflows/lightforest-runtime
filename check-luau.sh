@@ -25,4 +25,5 @@ analyze() {
     "$tool" analyze --flag:LuauSolverV2=true --platform=standard --definitions=@lightforest=runtime/std.d.luau "$@"
 }
 analyze runtime/std runtime/tests
-analyze --definitions=@inference=inference/inference.d.luau inference/luau inference/examples inference/tests
+analyze --definitions=@media=media-luau/media.d.luau media-luau/luau media-luau/tests
+analyze --definitions=@media=media-luau/media.d.luau --definitions=@inference=inference/inference.d.luau inference/luau inference/examples inference/tests

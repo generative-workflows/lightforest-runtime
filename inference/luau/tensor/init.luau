@@ -26,6 +26,9 @@ type Native = {
     -- Construction
     arange: (number, number, number, DType, DeviceLike) -> Tensor,
     empty: Factory,
+    fromImage: (NativeImage) -> Tensor,
+    fromVideo: ({NativeImage}) -> Tensor,
+    fromAudio: (NativeAudio) -> Tensor,
     fromTable: ({number}, DType, DeviceLike) -> Tensor,
     ones: Factory,
     onesLike: Unary,
@@ -103,6 +106,23 @@ end
 --[[ Creates a one-dimensional tensor from the values in list order. ]]
 function tensor.fromTable(values: {number}, dtype: DType, device: DeviceLike): Tensor
     return native.fromTable(values, dtype, device)
+end
+
+if native.fromImage then
+    --[[ Copies pixels to a CPU tensor in height, width, channel order. Preserves raw values, widening u16 to i32. ]]
+    function tensor.fromImage(image: NativeImage): Tensor
+        return native.fromImage(image)
+    end
+
+    --[[ Copies matching images into one CPU tensor in frame, height, width, channel order. ]]
+    function tensor.fromVideo(frames: {NativeImage}): Tensor
+        return native.fromVideo(frames)
+    end
+
+    --[[ Copies interleaved samples into an f32 CPU tensor with one row per sample frame. ]]
+    function tensor.fromAudio(audio: NativeAudio): Tensor
+        return native.fromAudio(audio)
+    end
 end
 
 --[[ Creates a tensor filled with ones. ]]

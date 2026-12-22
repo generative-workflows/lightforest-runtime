@@ -1,5 +1,7 @@
 mod aten;
 mod execution;
+#[cfg(feature = "media")]
+mod media;
 mod ops;
 mod storage;
 

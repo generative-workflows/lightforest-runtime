@@ -173,6 +173,8 @@ pub fn module(lua: &Lua) -> Result<Table> {
         })?,
     )?;
     construction(lua, &native)?;
+    #[cfg(feature = "media")]
+    super::media::register(lua, &native)?;
     storage(lua, &native)?;
     pointwise(lua, &native)?;
     reductions(lua, &native)?;
