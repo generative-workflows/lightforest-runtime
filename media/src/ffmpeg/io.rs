@@ -1,5 +1,4 @@
 use std::ffi::{c_char, c_void};
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
@@ -8,41 +7,60 @@ use std::slice;
 use ffmpeg_sys_next as sys;
 
 use super::error::check;
-use crate::file::FileCursor;
 use crate::{Error, error};
 
-trait Writer: Write + Seek {}
-impl<T: Write + Seek> Writer for T {}
-
-enum Stream<'a> {
-    Read(FileCursor<'a>, Vec<u8>),
-    Write(Box<dyn Writer + 'a>),
-}
-
-struct State<'a> {
-    stream: Stream<'a>,
+struct State<T> {
+    inner: T,
+    scratch: Vec<u8>,
     error: Option<io::Error>,
 }
 
-pub struct Io<'a> {
-    ptr: NonNull<sys::AVIOContext>,
-    state: Box<State<'a>>,
+struct Context(NonNull<sys::AVIOContext>);
+
+pub struct Io<T> {
+    context: Context,
+    state: Box<State<T>>,
 }
 
-impl<'a> Io<'a> {
-    pub fn reader(file: &'a File) -> Result<Self, Error> {
-        Self::new(Stream::Read(FileCursor::new(file), Vec::new()))
+type ReadFn = unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32;
+type WriteFn = unsafe extern "C" fn(*mut c_void, *const u8, i32) -> i32;
+type SeekFn = unsafe extern "C" fn(*mut c_void, i64, i32) -> i64;
+
+impl<T> Io<T> {
+    pub fn stream(source: T) -> Result<Self, Error>
+    where
+        T: Read,
+    {
+        Self::new(source, Some(read::<T>), None, None)
     }
 
-    pub fn writer(target: impl Write + Seek + 'a) -> Result<Self, Error> {
-        Self::new(Stream::Write(Box::new(target)))
+    pub fn reader(mut source: T) -> Result<Self, Error>
+    where
+        T: Read + Seek,
+    {
+        // FFmpeg seeks relative to byte zero. This also accepts the cursor
+        // returned directly by a writer after the container trailer.
+        source.rewind()?;
+        Self::new(source, Some(read::<T>), None, Some(seek::<T>))
     }
 
-    fn new(stream: Stream<'a>) -> Result<Self, Error> {
+    pub fn writer(target: T) -> Result<Self, Error>
+    where
+        T: Write + Seek,
+    {
+        Self::new(target, None, Some(write::<T>), Some(seek::<T>))
+    }
+
+    fn new(
+        inner: T,
+        read: Option<ReadFn>,
+        write: Option<WriteFn>,
+        seek: Option<SeekFn>,
+    ) -> Result<Self, Error> {
         const SIZE: i32 = 32 * 1024;
-        let writing = matches!(stream, Stream::Write(_));
         let mut state = Box::new(State {
-            stream,
+            inner,
+            scratch: Vec::new(),
             error: None,
         });
         let opaque = ptr::from_mut(&mut *state).cast();
@@ -56,11 +74,11 @@ impl<'a> Io<'a> {
             let io = sys::avio_alloc_context(
                 buffer.cast(),
                 SIZE,
-                i32::from(writing),
+                i32::from(write.is_some()),
                 opaque,
-                if writing { None } else { Some(read) },
-                if writing { Some(write) } else { None },
-                Some(seek),
+                read,
+                write,
+                seek,
             );
             let Some(io) = NonNull::new(io) else {
                 sys::av_free(buffer);
@@ -68,11 +86,14 @@ impl<'a> Io<'a> {
             };
             io
         };
-        Ok(Self { ptr, state })
+        Ok(Self {
+            context: Context(ptr),
+            state,
+        })
     }
 
     pub fn attach(&mut self, context: &mut sys::AVFormatContext) {
-        context.pb = self.ptr.as_ptr();
+        context.pb = self.context.0.as_ptr();
         context.flags |= sys::AVFMT_FLAG_CUSTOM_IO;
         context.io_open = Some(deny_open);
     }
@@ -84,27 +105,33 @@ impl<'a> Io<'a> {
         check(operation, code)
     }
 
-    pub fn flush(&mut self) -> Result<(), Error> {
+    pub fn flush(&mut self) -> Result<(), Error>
+    where
+        T: Write,
+    {
         // SAFETY: The writer is live and is not inside a callback.
         let status = unsafe {
-            sys::avio_flush(self.ptr.as_ptr());
-            self.ptr.as_ref().error
+            sys::avio_flush(self.context.0.as_ptr());
+            self.context.0.as_ref().error
         };
         self.check("flush output", status)?;
-        if let Stream::Write(writer) = &mut self.state.stream {
-            writer.flush()?;
-        }
+        self.state.inner.flush()?;
         Ok(())
+    }
+
+    pub fn into_inner(self) -> T {
+        drop(self.context);
+        self.state.inner
     }
 }
 
-impl Drop for Io<'_> {
+impl Drop for Context {
     fn drop(&mut self) {
         // SAFETY: The format context closes first. AVIO can replace the original
         // buffer, so release the current allocation before freeing the context.
         unsafe {
-            sys::av_free(self.ptr.as_ref().buffer.cast());
-            sys::avio_context_free(&mut self.ptr.as_ptr());
+            sys::av_free(self.0.as_ref().buffer.cast());
+            sys::avio_context_free(&mut self.0.as_ptr());
         }
     }
 }
@@ -119,12 +146,12 @@ unsafe extern "C" fn deny_open(
     sys::AVERROR(libc::EACCES)
 }
 
-impl<'a> State<'a> {
-    fn invoke(&mut self, f: impl FnOnce(&mut Stream<'a>) -> io::Result<i64>) -> i64 {
+impl<T> State<T> {
+    fn invoke(&mut self, f: impl FnOnce(&mut Self) -> io::Result<i64>) -> i64 {
         if self.error.is_some() {
             return i64::from(sys::AVERROR(libc::EIO));
         }
-        let result = catch_unwind(AssertUnwindSafe(|| f(&mut self.stream)))
+        let result = catch_unwind(AssertUnwindSafe(|| f(self)))
             .unwrap_or_else(|_| Err(io::Error::other("media I/O callback panicked")));
         match result {
             Ok(value) => value,
@@ -136,18 +163,16 @@ impl<'a> State<'a> {
     }
 }
 
-unsafe extern "C" fn read(opaque: *mut c_void, data: *mut u8, size: i32) -> i32 {
+unsafe extern "C" fn read<T: Read>(opaque: *mut c_void, data: *mut u8, size: i32) -> i32 {
     // SAFETY: AVIO passes the exclusive state of this input.
-    let state = unsafe { &mut *opaque.cast::<State<'_>>() };
-    state.invoke(|stream| {
-        let Stream::Read(reader, buffer) = stream else {
-            return Err(io::ErrorKind::Unsupported.into());
-        };
+    let state = unsafe { &mut *opaque.cast::<State<T>>() };
+    state.invoke(|state| {
+        let buffer = &mut state.scratch;
         // Read needs initialized bytes. AVIO can still seek within the previous
         // buffer after EOF, so touching bytes past the returned count corrupts it.
         buffer.resize(size as usize, 0);
         loop {
-            match reader.read(buffer) {
+            match state.inner.read(buffer) {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
                 Ok(0) => return Ok(i64::from(sys::AVERROR_EOF)),
@@ -162,31 +187,25 @@ unsafe extern "C" fn read(opaque: *mut c_void, data: *mut u8, size: i32) -> i32 
     }) as i32
 }
 
-unsafe extern "C" fn write(opaque: *mut c_void, data: *const u8, size: i32) -> i32 {
+unsafe extern "C" fn write<T: Write>(opaque: *mut c_void, data: *const u8, size: i32) -> i32 {
     // SAFETY: AVIO supplies an exclusive state and size readable bytes.
     let (state, buffer) = unsafe {
         (
-            &mut *opaque.cast::<State<'_>>(),
+            &mut *opaque.cast::<State<T>>(),
             slice::from_raw_parts(data, size as usize),
         )
     };
-    state.invoke(|stream| {
-        let Stream::Write(writer) = stream else {
-            return Err(io::ErrorKind::Unsupported.into());
-        };
-        writer.write_all(buffer)?;
+    state.invoke(|state| {
+        state.inner.write_all(buffer)?;
         Ok(size.into())
     }) as i32
 }
 
-unsafe extern "C" fn seek(opaque: *mut c_void, offset: i64, flags: i32) -> i64 {
+unsafe extern "C" fn seek<T: Seek>(opaque: *mut c_void, offset: i64, flags: i32) -> i64 {
     // SAFETY: The state belongs to this context and the call is exclusive.
-    let state = unsafe { &mut *opaque.cast::<State<'_>>() };
-    state.invoke(|stream| {
-        let cursor: &mut dyn Seek = match stream {
-            Stream::Read(r, _) => r,
-            Stream::Write(w) => &mut **w,
-        };
+    let state = unsafe { &mut *opaque.cast::<State<T>>() };
+    state.invoke(|state| {
+        let cursor = &mut state.inner;
         let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
         let position = match flags & !sys::AVSEEK_FORCE {
             sys::AVSEEK_SIZE => {

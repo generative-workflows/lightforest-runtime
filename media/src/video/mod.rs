@@ -1,11 +1,16 @@
+//! Ordered images. Readers expose playback timing separately.
 mod buffer;
-mod file;
+#[cfg(feature = "ffmpeg")]
+mod indexed;
+#[cfg(feature = "ffmpeg")]
 mod reader;
-mod sample;
+#[cfg(feature = "ffmpeg")]
 mod writer;
 
-pub use buffer::{InvalidTimeline, VideoBuffer, VideoFrame};
-pub use file::{VideoFile, VideoMetadata};
-pub use reader::VideoReader;
-pub use sample::sample_frames;
-pub use writer::{VideoCodec, VideoWriter};
+pub use buffer::Video;
+#[cfg(feature = "ffmpeg")]
+pub use indexed::IndexedVideo;
+#[cfg(feature = "ffmpeg")]
+pub use reader::{VideoReader, decode};
+#[cfg(feature = "ffmpeg")]
+pub use writer::{VideoFormat, VideoWriter};

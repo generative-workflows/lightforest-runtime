@@ -1,23 +1,28 @@
-//! CPU media backed by FFmpeg. Inputs and outputs are open resources.
+//! Owned pixels and samples, with optional FFmpeg readers and writers.
+//!
+//! * [Image] stores contiguous, typed pixels in row order.
+//! * [Video] is a vector of images. Timing belongs to the reader.
+//! * [Audio] stores interleaved floating-point samples.
+//!
+//! Disable default features to use the buffers without FFmpeg.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-mod audio;
 mod error;
+#[cfg(feature = "ffmpeg")]
 mod ffmpeg;
-mod file;
-mod image;
-mod time;
-mod video;
 
-pub use audio::{AudioBuffer, AudioFile, AudioFrame, AudioMetadata, AudioReader, AudioWriter};
+pub mod audio;
+pub mod image;
+pub mod video;
+
+pub use audio::Audio;
+#[cfg(feature = "ffmpeg")]
+pub use audio::{AudioFormat, AudioReader, AudioWriter};
 pub use error::{Error, ErrorKind};
-pub use ffmpeg::{
-    AudioFormat, ColorInfo, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, Component,
-    ImageFormat, PixelFormat, Plane, SampleFormat,
-};
-pub use image::{Image, ImageMut, Rect};
-pub use time::RationalTime;
-pub use video::{
-    InvalidTimeline, VideoBuffer, VideoCodec, VideoFile, VideoFrame, VideoMetadata, VideoReader,
-    VideoWriter, sample_frames,
-};
+pub use image::{ColorInfo, ColorPrimaries, ColorTransfer, Image, ImageBuffer};
+pub use video::Video;
+#[cfg(feature = "ffmpeg")]
+pub use video::{IndexedVideo, VideoFormat, VideoReader, VideoWriter};
+
+/// Result of a media operation.
+pub type Result<T> = std::result::Result<T, Error>;

@@ -10,13 +10,15 @@ use super::io::Io;
 use super::packet::Packet;
 use crate::{Error, error};
 
-pub struct Output<'a> {
-    context: NonNull<sys::AVFormatContext>,
-    io: Io<'a>,
+struct Context(NonNull<sys::AVFormatContext>);
+
+pub struct Output<W> {
+    context: Context,
+    io: Io<W>,
 }
 
-impl<'a> Output<'a> {
-    pub fn new(target: impl Write + Seek + 'a, name: &CStr) -> Result<Self, Error> {
+impl<W: Write + Seek> Output<W> {
+    pub fn new(target: W, name: &CStr) -> Result<Self, Error> {
         let mut io = Io::writer(target)?;
         let mut context = ptr::null_mut();
         // SAFETY: The output format name is static. No filename is needed for custom I/O.
@@ -31,11 +33,14 @@ impl<'a> Output<'a> {
         let mut context = NonNull::new(context).ok_or(error::OUT_OF_MEMORY)?;
         // SAFETY: Attach AVIO to the fresh context before any calls to the muxer.
         io.attach(unsafe { context.as_mut() });
-        Ok(Self { context, io })
+        Ok(Self {
+            context: Context(context),
+            io,
+        })
     }
 
     pub fn start(&mut self, codec: &mut Codec) -> Result<sys::AVRational, Error> {
-        let ptr = self.context.as_ptr();
+        let ptr = self.context.0.as_ptr();
         // SAFETY: A newly allocated output has a descriptor. Its stream is owned
         // by the output until avformat_free_context.
         let stream = unsafe {
@@ -75,24 +80,26 @@ impl<'a> Output<'a> {
         // SAFETY: This single-stream muxer takes the packet reference on return.
         let status = unsafe {
             sys::av_packet_rescale_ts(packet, from, to);
-            sys::av_interleaved_write_frame(self.context.as_ptr(), packet)
+            sys::av_interleaved_write_frame(self.context.0.as_ptr(), packet)
         };
         self.io.check("write packet", status)?;
         Ok(())
     }
 
-    pub fn finish(&mut self) -> Result<(), Error> {
+    pub fn finish(mut self) -> Result<W, Error> {
         // SAFETY: Called once after the encoder has drained.
         self.io.check("write trailer", unsafe {
-            sys::av_write_trailer(self.context.as_ptr())
+            sys::av_write_trailer(self.context.0.as_ptr())
         })?;
-        self.io.flush()
+        self.io.flush()?;
+        drop(self.context);
+        Ok(self.io.into_inner())
     }
 }
 
-impl Drop for Output<'_> {
+impl Drop for Context {
     fn drop(&mut self) {
         // SAFETY: Free the only format owner before its custom I/O.
-        unsafe { sys::avformat_free_context(self.context.as_ptr()) }
+        unsafe { sys::avformat_free_context(self.0.as_ptr()) }
     }
 }

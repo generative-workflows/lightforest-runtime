@@ -1,127 +1,95 @@
-use lightforest_media::{
-    ColorInfo, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, Image, ImageFormat,
-    PixelFormat, RationalTime, VideoCodec, VideoFile, VideoFrame, VideoWriter, sample_frames,
-};
-use std::fs::File;
+#![cfg(feature = "ffmpeg")]
 
-fn ms(n: i64) -> RationalTime {
-    RationalTime::from_millis(n)
-}
+use lightforest_media::{ErrorKind, VideoReader, video};
+use std::io::Cursor;
 
-const HDR: ImageFormat = ImageFormat {
-    pixels: PixelFormat::YUV420P10,
-    color: ColorInfo {
-        primaries: ColorPrimaries::BT2020,
-        transfer: ColorTransfer::PQ,
-        matrix: ColorSpace::BT2020_NCL,
-        range: ColorRange::LIMITED,
-    },
-};
+const MOVIE: &[u8] = include_bytes!("delayed.mkv");
 
-fn recording() -> File {
-    let mut output = tempfile::tempfile().unwrap();
-    let mut writer = VideoWriter::new(&mut output, VideoCodec::Ffv1).unwrap();
-    for (i, (time, duration)) in [(0, 40), (40, 120), (160, 40), (200, 160), (360, 40)]
-        .into_iter()
-        .enumerate()
-    {
-        let mut image = Image::new(96, 64, HDR).unwrap().into_mut().unwrap();
-        image.row_mut(0, 0).unwrap()[..2].copy_from_slice(&(512 + i as u16).to_le_bytes());
-        writer
-            .write(&VideoFrame {
-                image: image.freeze(),
-                timestamp: ms(time),
-                duration: Some(ms(duration)),
-            })
-            .unwrap();
-    }
-    writer.finish().unwrap();
-    output
+#[test]
+fn streaming_and_scrubbing_produce_the_same_images() {
+    let mut stream = VideoReader::stream(MOVIE).unwrap();
+    assert_eq!(stream.timestamp(), None);
+    let frames = stream.by_ref().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(frames.len(), 10);
+    assert_eq!(stream.timestamp(), Some(0.9));
+    assert_eq!(frames, video::decode(Cursor::new(MOVIE)).unwrap());
+    let mut player = VideoReader::new(Cursor::new(MOVIE)).unwrap();
+    assert_eq!((player.width(), player.height()), (16, 16));
+    player.seek(0.455).unwrap();
+    assert_eq!(player.timestamp(), None);
+    assert_eq!(player.read().unwrap().unwrap(), frames[4]);
+    assert_eq!(player.timestamp(), Some(0.4));
+    assert_eq!(player.next().unwrap().unwrap(), frames[5]);
+    player.seek(0.1).unwrap();
+    assert_eq!(player.read().unwrap().unwrap(), frames[1]);
+    assert_eq!(player.timestamp(), Some(0.1));
+    assert_eq!(player.seek(1.0).unwrap_err().kind(), ErrorKind::OutOfRange);
+    assert!(player.seek(f64::NAN).is_err());
 }
 
 #[test]
-fn native_ten_bit_round_trip() {
-    let file = VideoFile::open(recording()).unwrap();
-    assert_eq!(file.metadata().format, Some(HDR));
-    assert!(file.metadata().audio.is_none());
-    assert!(file.audio().unwrap().is_none());
-    assert!(file.read_range(ms(0)..ms(100)).unwrap().audio().is_none());
-    let frames = file
-        .video()
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(frames.len(), 5);
-    for (i, frame) in frames.iter().enumerate() {
-        assert_eq!(frame.image.format(), HDR);
-        assert_eq!(
-            &frame.image.plane(0).unwrap().row(0).unwrap()[..2],
-            &(512 + i as u16).to_le_bytes()
-        );
-    }
-    let smaller = frames[0].image.resize(48, 32).unwrap();
-    assert_eq!(smaller.format(), HDR);
-    assert_eq!(smaller.plane(0).unwrap().row_bytes(), 96);
-    assert_eq!(smaller.plane(1).unwrap().height(), 16);
-}
-
-#[test]
-fn independent_cursors_and_half_open_ranges() {
-    let file = VideoFile::open(recording()).unwrap();
-    let mut a = file.video().unwrap();
-    let mut b = file.video().unwrap();
-    a.seek(ms(150)).unwrap();
-    assert_eq!(a.next().unwrap().unwrap().timestamp, ms(40));
-    assert_eq!(b.next().unwrap().unwrap().timestamp, ms(0));
-    assert_eq!(a.next().unwrap().unwrap().timestamp, ms(160));
-    let frames = sample_frames(file.video().unwrap(), &[ms(250), ms(50), ms(50)]).unwrap();
-    assert_eq!(frames[0].timestamp, ms(200));
-    assert_eq!(frames[1].timestamp, ms(40));
+fn index_covers_whole_movie_after_partial_read() {
+    let frames = video::decode(Cursor::new(MOVIE)).unwrap();
+    let mut reader = VideoReader::new(Cursor::new(MOVIE)).unwrap();
+    reader.read().unwrap();
+    let mut indexed = reader.into_indexed().unwrap();
+    assert_eq!(indexed.len(), 10);
+    let times = indexed.timestamps().unwrap();
+    assert_eq!(times[3], 0.3..0.4);
+    assert_eq!(times[9], 0.9..1.);
+    let batch = indexed.batch([8, 2, 8, 0]).unwrap();
     assert_eq!(
-        frames[1].image.plane(0).unwrap().row(0).unwrap().as_ptr(),
-        frames[2].image.plane(0).unwrap().row(0).unwrap().as_ptr()
+        batch,
+        [&frames[8], &frames[2], &frames[8], &frames[0]].map(Clone::clone)
     );
-    let clip = a.read_range(ms(120)..ms(200)).unwrap();
-    assert_eq!(clip.frames().len(), 2);
-    assert_eq!(clip.frames()[1].timestamp, ms(40));
-    let section = clip.slice(ms(15)..ms(55)).unwrap();
-    assert_eq!(section.duration(), ms(40));
-    assert_eq!(section.frame_at(ms(24)).unwrap().timestamp, ms(0));
-    assert_eq!(section.frame_at(ms(25)).unwrap().timestamp, ms(25));
-    assert!(section.frame_at(ms(40)).is_none());
-    assert_eq!(a.next().unwrap().unwrap().timestamp, ms(200));
-}
-
-#[test]
-fn image_open_takes_the_first_frame() {
-    let image = Image::open(recording()).unwrap();
-    assert_eq!(image.format(), HDR);
+    assert_eq!(indexed.frame(10).unwrap_err().kind(), ErrorKind::OutOfRange);
+    assert_eq!(indexed.batch(1..4).unwrap(), frames[1..4]);
     assert_eq!(
-        &image.plane(0).unwrap().row(0).unwrap()[..2],
-        &512u16.to_le_bytes()
+        indexed.into_reader().read().unwrap(),
+        Some(frames[4].clone())
     );
 }
 
 #[test]
-fn readers_yield_native_images_after_seeking() {
-    let file = VideoFile::open(recording()).unwrap();
-    let mut reader = file.video().unwrap();
-    reader.seek(ms(150)).unwrap();
-    for timestamp in [ms(40), ms(160)] {
-        let frame = reader.next().unwrap().unwrap();
-        assert_eq!(frame.timestamp, timestamp);
-        assert_eq!(frame.image.format(), HDR);
-        let resized = frame.image.resize_to_fit(48, 48).unwrap();
-        assert_eq!((resized.width(), resized.height()), (48, 32));
-        assert_eq!((frame.image.width(), frame.image.height()), (96, 64));
+fn lossless_variable_rate_video_keeps_pixels_and_color() {
+    use lightforest_media::{
+        ColorInfo, ColorPrimaries, ColorTransfer, Image, ImageBuffer, VideoFormat, VideoWriter,
+    };
+    let color = ColorInfo {
+        primaries: ColorPrimaries::Bt2020,
+        transfer: ColorTransfer::Pq,
+    };
+    let frame =
+        |n| Image::Rgb16(ImageBuffer::new(96, 64, vec![[n, 53, 65535]; 96 * 64], color).unwrap());
+    let mut writer = VideoWriter::new(Cursor::new(Vec::new()), VideoFormat::Ffv1, 25.).unwrap();
+    for (n, interval) in [
+        (400, 0.04),
+        (500, 0.12),
+        (600, 0.04),
+        (700, 0.16),
+        (800, 0.04),
+    ] {
+        writer.write_for(&frame(n), interval).unwrap();
     }
+    let bytes = writer.finish().unwrap().into_inner();
+    let mut reader = VideoReader::new(Cursor::new(bytes)).unwrap();
+    reader.seek(0.15).unwrap();
+    assert_eq!(reader.read().unwrap(), Some(frame(500)));
+    let mut index = reader.into_indexed().unwrap();
+    assert_eq!(index.timestamps().unwrap()[1], 0.04..0.16);
+    assert_eq!(
+        index.batch([3, 1, 1]).unwrap(),
+        [frame(700), frame(500), frame(500)]
+    );
 }
 
 #[test]
-fn sampling_a_file_stops_at_its_end() {
-    let file = VideoFile::open(recording()).unwrap();
-    let end = file.metadata().duration.unwrap();
-    let last = sample_frames(file.video().unwrap(), &[ms(399)]).unwrap();
-    assert_eq!(last[0].timestamp, ms(360));
-    assert!(sample_frames(file.video().unwrap(), &[end]).is_err());
+fn a_finished_output_is_a_seekable_source() {
+    use lightforest_media::{VideoFormat, VideoWriter, image};
+
+    let picture = image::decode(Cursor::new(MOVIE)).unwrap();
+    let mut writer = VideoWriter::new(Cursor::new(Vec::new()), VideoFormat::Ffv1, 10.0).unwrap();
+    writer.write(&picture).unwrap();
+    let source = writer.finish().unwrap();
+    assert_eq!(video::decode(source).unwrap(), vec![picture]);
 }

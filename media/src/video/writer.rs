@@ -1,47 +1,66 @@
 use std::io::{Seek, Write};
 
-use super::VideoFrame;
 use crate::ffmpeg::Encoder;
-use crate::{Error, ImageFormat, error, image};
+use crate::{Image, Result, error};
 
-#[derive(Debug, Clone, Copy)]
-pub enum VideoCodec {
-    /// Lossless video in Matroska.
-    Ffv1,
-    /// H.264 in MP4, when available in the linked FFmpeg.
+/// Video encoding and its output container. Availability depends on FFmpeg.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VideoFormat {
+    /// H.264 in MP4.
     H264,
+    /// HEVC in MP4.
+    H265,
+    /// VP9 in WebM.
+    Vp9,
+    /// AV1 in WebM.
+    Av1,
+    /// ProRes in QuickTime.
+    ProRes,
+    /// Lossless FFV1 in Matroska.
+    Ffv1,
 }
 
-/// Encodes frames in their supplied format and presentation order.
-pub struct VideoWriter<'a> {
-    encoder: Encoder<'a>,
-    format: Option<(u32, u32, ImageFormat)>,
+/// Encodes pictures in the order supplied. Call `finish` to flush delayed frames.
+///
+/// FFV1 preserves alpha on integer RGBA images. Other output presets convert
+/// to YUV and discard alpha. They do not perform HDR tone mapping.
+pub struct VideoWriter<W> {
+    encoder: Encoder<W>,
+    fps: f64,
+    elapsed: f64,
 }
 
-impl<'a> VideoWriter<'a> {
-    pub fn new(target: impl Write + Seek + 'a, codec: VideoCodec) -> Result<Self, Error> {
+impl<W: Write + Seek> VideoWriter<W> {
+    pub fn new(output: W, format: VideoFormat, fps: f64) -> Result<Self> {
+        if !fps.is_finite() || fps <= 0.0 {
+            return Err(error::invalid_input("expected a positive frame rate"));
+        }
         Ok(Self {
-            encoder: Encoder::video(target, codec)?,
-            format: None,
+            encoder: Encoder::video(output, format, fps)?,
+            fps,
+            elapsed: 0.0,
         })
     }
 
-    pub fn write(&mut self, frame: &VideoFrame) -> Result<(), Error> {
-        let image = &frame.image;
-        let format = (image.width(), image.height(), image.format());
-        if self.format.is_some_and(|prev| prev != format) {
-            return Err(error::invalid_input("video format changed while writing"));
-        }
-        self.format = Some(format);
-        self.encoder.write(
-            image::frame(image).try_clone()?,
-            frame.timestamp,
-            frame.duration,
-        )
+    /// Append one picture at the default frame rate.
+    pub fn write(&mut self, image: &Image) -> Result<()> {
+        self.write_for(image, self.fps.recip())
     }
 
-    /// Drain delayed frames and write the container trailer.
-    pub fn finish(self) -> Result<(), Error> {
+    /// Append one picture for the given duration in seconds.
+    pub fn write_for(&mut self, image: &Image, seconds: f64) -> Result<()> {
+        let end = self.elapsed + seconds;
+        if !end.is_finite() || seconds <= 0.0 {
+            return Err(error::invalid_input("expected a positive frame duration"));
+        }
+        self.encoder.write_image(image, self.elapsed, end)?;
+        self.elapsed = end;
+        Ok(())
+    }
+
+    /// Write the container trailer and return the output at its current position.
+    pub fn finish(self) -> Result<W> {
         self.encoder.finish()
     }
 }

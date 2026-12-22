@@ -1,25 +1,21 @@
 use std::io;
 
+#[cfg(feature = "ffmpeg")]
 use crate::ffmpeg;
 
-/// A category callers can match without depending on a specific codec library.
+/// Categories callers can match independently of the underlying codec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// An argument or a sequence of operations was invalid.
     InvalidInput,
-    /// The encoded or decoded media was malformed.
     InvalidData,
-    /// A required format, track, or codec is unavailable.
     Unsupported,
-    /// A position or interval fell outside the recording or representable range.
     OutOfRange,
     OutOfMemory,
     Io(io::ErrorKind),
     Other,
 }
 
-/// An error while opening, processing, or writing media.
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
 pub struct Error(Repr);
@@ -28,30 +24,20 @@ pub struct Error(Repr);
 enum Repr {
     #[error("{0}")]
     Io(#[source] io::Error),
+    #[cfg(feature = "ffmpeg")]
     #[error("{0}")]
     Native(#[source] ffmpeg::Failure),
-    #[error("{0}")]
-    InvalidInput(&'static str),
-    #[error("{0}")]
-    InvalidData(&'static str),
-    #[error("unsupported {0}")]
-    Unsupported(&'static str),
-    #[error("position or interval out of range")]
-    OutOfRange,
-    #[error("could not allocate a media resource")]
-    OutOfMemory,
+    #[error("{1}")]
+    Message(ErrorKind, &'static str),
 }
 
 impl Error {
     pub fn kind(&self) -> ErrorKind {
         match &self.0 {
             Repr::Io(err) => ErrorKind::Io(err.kind()),
+            #[cfg(feature = "ffmpeg")]
             Repr::Native(err) => err.kind(),
-            Repr::InvalidInput(_) => ErrorKind::InvalidInput,
-            Repr::InvalidData(_) => ErrorKind::InvalidData,
-            Repr::Unsupported(_) => ErrorKind::Unsupported,
-            Repr::OutOfRange => ErrorKind::OutOfRange,
-            Repr::OutOfMemory => ErrorKind::OutOfMemory,
+            Repr::Message(kind, _) => *kind,
         }
     }
 }
@@ -62,21 +48,32 @@ impl From<io::Error> for Error {
     }
 }
 
-pub const OUT_OF_MEMORY: Error = Error(Repr::OutOfMemory);
-pub const OUT_OF_RANGE: Error = Error(Repr::OutOfRange);
-
 pub fn invalid_input(reason: &'static str) -> Error {
-    Error(Repr::InvalidInput(reason))
+    Error(Repr::Message(ErrorKind::InvalidInput, reason))
 }
 
+#[cfg(feature = "ffmpeg")]
+pub const OUT_OF_MEMORY: Error = Error(Repr::Message(
+    ErrorKind::OutOfMemory,
+    "could not allocate a media resource",
+));
+#[cfg(feature = "ffmpeg")]
+pub const OUT_OF_RANGE: Error = Error(Repr::Message(
+    ErrorKind::OutOfRange,
+    "position or interval out of range",
+));
+
+#[cfg(feature = "ffmpeg")]
 pub fn invalid_data(reason: &'static str) -> Error {
-    Error(Repr::InvalidData(reason))
+    Error(Repr::Message(ErrorKind::InvalidData, reason))
 }
 
-pub fn unsupported(feature: &'static str) -> Error {
-    Error(Repr::Unsupported(feature))
+#[cfg(feature = "ffmpeg")]
+pub fn unsupported(reason: &'static str) -> Error {
+    Error(Repr::Message(ErrorKind::Unsupported, reason))
 }
 
+#[cfg(feature = "ffmpeg")]
 pub fn native(source: ffmpeg::Failure) -> Error {
     Error(Repr::Native(source))
 }

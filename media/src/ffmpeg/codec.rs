@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::ptr::{self, NonNull};
 
 use ffmpeg_sys_next as sys;
@@ -6,8 +5,9 @@ use ffmpeg_sys_next as sys;
 use super::Frame;
 use super::error::check;
 use super::input::{Input, Track};
+use super::io::Io;
 use super::packet::Packet;
-use crate::{Error, RationalTime, error};
+use crate::{Error, error};
 
 pub struct Codec(NonNull<sys::AVCodecContext>);
 
@@ -17,9 +17,17 @@ impl Codec {
         Self::new(unsafe { sys::avcodec_find_encoder(id) })
     }
 
-    fn decoder(id: sys::AVCodecID) -> Result<Self, Error> {
+    fn decoder<R>(input: &Input<R>) -> Result<Self, Error> {
         // SAFETY: Codec lookup returns a static descriptor or null.
-        Self::new(unsafe { sys::avcodec_find_decoder(id) })
+        let mut codec =
+            Self::new(unsafe { sys::avcodec_find_decoder(input.parameters().codec_id) })?;
+        // SAFETY: Copies parameters into the fresh context without sharing ownership.
+        check("configure decoder", unsafe {
+            sys::avcodec_parameters_to_context(codec.raw_mut(), input.parameters())
+        })?;
+        codec.raw_mut().pkt_timebase = input.stream().time_base;
+        codec.open()?;
+        Ok(codec)
     }
 
     fn new(descriptor: *const sys::AVCodec) -> Result<Self, Error> {
@@ -53,29 +61,17 @@ impl Drop for Codec {
     }
 }
 
-pub struct Decoder<'a> {
+pub struct Decoder<R> {
     codec: Codec,
-    input: Input<'a>,
+    input: Input<R>,
     packet: Packet,
     draining: bool,
 }
 
-pub struct Decoded {
-    pub frame: Frame,
-    pub timestamp: Option<RationalTime>,
-    pub duration: Option<RationalTime>,
-}
-
-impl<'a> Decoder<'a> {
-    pub fn open(file: &'a File, track: Track) -> Result<Self, Error> {
-        let input = Input::open(file, track)?;
-        let mut codec = Codec::decoder(input.parameters().codec_id)?;
-        // SAFETY: Copies parameters into the fresh context without sharing ownership.
-        check("configure decoder", unsafe {
-            sys::avcodec_parameters_to_context(codec.raw_mut(), input.parameters())
-        })?;
-        codec.raw_mut().pkt_timebase = input.stream().time_base;
-        codec.open()?;
+impl<R> Decoder<R> {
+    pub fn open(source: Io<R>, track: Track) -> Result<Self, Error> {
+        let input = Input::open(source, track)?;
+        let codec = Codec::decoder(&input)?;
         Ok(Self {
             codec,
             input,
@@ -84,16 +80,26 @@ impl<'a> Decoder<'a> {
         })
     }
 
-    pub fn seek(&mut self, time: RationalTime) -> Result<(), Error> {
+    pub fn input(&self) -> &Input<R> {
+        &self.input
+    }
+
+    pub fn seek(&mut self, time: i64) -> Result<(), Error> {
         self.input.seek(time)?;
-        // SAFETY: Drop all frames from before the seek, including delayed frames.
-        unsafe { sys::avcodec_flush_buffers(self.codec.raw_mut()) };
+        // Start with fresh reference pictures. Some HEVC decoders retain
+        // delayed presentation frames across a flush when scrubbing.
+        if self.input.parameters().codec_id == sys::AVCodecID::AV_CODEC_ID_HEVC {
+            self.codec = Codec::decoder(&self.input)?;
+        } else {
+            // SAFETY: The live decoder owns all the references being flushed.
+            unsafe { sys::avcodec_flush_buffers(self.codec.raw_mut()) };
+        }
         self.packet.clear();
         self.draining = false;
         Ok(())
     }
 
-    pub fn next(&mut self) -> Result<Option<Decoded>, Error> {
+    pub fn next(&mut self) -> Result<Option<Frame>, Error> {
         let mut frame = Frame::new()?;
         loop {
             // SAFETY: The decoder is open and the destination header is unique.
@@ -116,25 +122,7 @@ impl<'a> Decoder<'a> {
                 }
                 code => {
                     check("decode frame", code)?;
-                    let timestamp = frame
-                        .timestamp()
-                        .map(|ticks| {
-                            self.input.time(
-                                ticks
-                                    .checked_sub(self.input.start())
-                                    .ok_or(error::OUT_OF_RANGE)?,
-                            )
-                        })
-                        .transpose()?;
-                    let duration = frame.raw().duration;
-                    let duration = (duration > 0)
-                        .then(|| self.input.time(duration))
-                        .transpose()?;
-                    return Ok(Some(Decoded {
-                        frame,
-                        timestamp,
-                        duration,
-                    }));
+                    return Ok(Some(frame));
                 }
             }
         }

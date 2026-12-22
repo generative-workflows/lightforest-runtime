@@ -1,5 +1,3 @@
-use std::fs::File;
-use std::num::NonZeroU32;
 use std::ptr::{self, NonNull};
 
 use ffmpeg_sys_next as sys;
@@ -7,9 +5,7 @@ use ffmpeg_sys_next as sys;
 use super::error::check;
 use super::io::Io;
 use super::packet::Packet;
-use super::pixel::{self, ImageFormat};
-use super::samples::{self, AudioFormat};
-use crate::{Error, RationalTime, error};
+use crate::{Error, error};
 
 #[derive(Clone, Copy)]
 pub enum Track {
@@ -17,15 +13,14 @@ pub enum Track {
     Audio,
 }
 
-pub struct Input<'a> {
+pub struct Input<R> {
     context: NonNull<sys::AVFormatContext>,
-    io: Io<'a>,
+    io: Io<R>,
     index: i32,
 }
 
-impl<'a> Input<'a> {
-    pub fn open(file: &'a File, track: Track) -> Result<Self, Error> {
-        let mut io = Io::reader(file)?;
+impl<R> Input<R> {
+    pub fn open(mut io: Io<R>, track: Track) -> Result<Self, Error> {
         // SAFETY: The new context has no owner yet. Install all I/O restrictions
         // before probing. avformat_open_input frees the context on failure.
         let context = unsafe {
@@ -78,16 +73,6 @@ impl<'a> Input<'a> {
         Ok(())
     }
 
-    /// Reuse a movie probe to inspect its default audio stream.
-    pub fn into_audio(mut self) -> Result<Option<Self>, Error> {
-        let index = self.find_stream(Track::Audio);
-        if index == sys::AVERROR_STREAM_NOT_FOUND {
-            return Ok(None);
-        }
-        self.select(index)?;
-        Ok(Some(self))
-    }
-
     pub fn stream(&self) -> &sys::AVStream {
         // SAFETY: av_find_best_stream returned an index in this open input.
         unsafe { &**self.context.as_ref().streams.add(self.index as usize) }
@@ -98,65 +83,37 @@ impl<'a> Input<'a> {
         unsafe { &*self.stream().codecpar }
     }
 
-    pub fn audio_format(&self) -> Result<AudioFormat, Error> {
-        let p = self.parameters();
-        samples::audio_format(p.sample_rate, &p.ch_layout, p.format)
-    }
-
-    pub fn image_format(&self) -> Option<ImageFormat> {
-        let p = self.parameters();
-        Some(ImageFormat {
-            pixels: pixel::pixel_format(p.format).ok()?,
-            color: pixel::color(p.color_primaries, p.color_trc, p.color_space, p.color_range),
-        })
-    }
-
-    pub fn time(&self, ticks: i64) -> Result<RationalTime, Error> {
-        let base = self.stream().time_base;
-        let ticks = ticks
-            .checked_mul(base.num.into())
-            .ok_or(error::OUT_OF_RANGE)?;
-        let frequency =
-            NonZeroU32::new(base.den as u32).expect("select checks the stream time base");
-        Ok(RationalTime::new(ticks, frequency))
-    }
-
-    pub fn start_time(&self) -> Result<Option<RationalTime>, Error> {
-        let start = self.stream().start_time;
-        (start != sys::AV_NOPTS_VALUE)
-            .then(|| self.time(start))
-            .transpose()
-    }
-
-    pub fn stream_duration(&self) -> Result<Option<RationalTime>, Error> {
-        let ticks = self.stream().duration;
-        (ticks > 0).then(|| self.time(ticks)).transpose()
-    }
-
-    pub fn duration(&self) -> Result<Option<RationalTime>, Error> {
-        if let Some(duration) = self.stream_duration()? {
-            return Ok(Some(duration));
-        }
-        // SAFETY: The input is live and exclusively accessed on this thread.
-        let context = unsafe { self.context.as_ref() };
-        if context.duration <= 0 {
-            return Ok(None);
-        }
-        const MICROS: NonZeroU32 =
-            NonZeroU32::new(sys::AV_TIME_BASE as u32).expect("AV_TIME_BASE is one million");
-        let mut duration = RationalTime::new(context.duration, MICROS);
-        // The container can begin before the selected stream. Report the time
-        // remaining from this track's origin, excluding any leading material.
-        if context.start_time != sys::AV_NOPTS_VALUE
-            && let Some(start) = self.start_time()?
-        {
-            let origin = RationalTime::new(context.start_time, MICROS);
-            if start > origin {
-                let offset = start.checked_sub(origin).ok_or(error::OUT_OF_RANGE)?;
-                duration = duration.checked_sub(offset).ok_or(error::OUT_OF_RANGE)?;
+    /// Both readers use the first picture as the origin, including soundtracks
+    /// that start before it. A standalone track uses its own start.
+    pub fn origin(&self) -> f64 {
+        let video = self.find_stream(Track::Video);
+        if video >= 0 {
+            // SAFETY: The stream belongs to this context for its entire lifetime.
+            let stream = unsafe { &**self.context.as_ref().streams.add(video as usize) };
+            if stream.start_time != sys::AV_NOPTS_VALUE {
+                return seconds(stream, stream.start_time);
             }
         }
-        Ok((duration > RationalTime::ZERO).then_some(duration))
+        self.seconds(self.start())
+    }
+
+    pub fn seconds(&self, ticks: i64) -> f64 {
+        seconds(self.stream(), ticks)
+    }
+
+    pub fn relative(&self, ticks: i64) -> f64 {
+        self.seconds(ticks.saturating_sub(self.start()))
+    }
+
+    pub fn target(&self, seconds: f64) -> Result<i64, Error> {
+        let base = self.stream().time_base;
+        let ticks = seconds * f64::from(base.den) / f64::from(base.num);
+        if !(0.0..i64::MAX as f64).contains(&ticks) {
+            return Err(error::OUT_OF_RANGE);
+        }
+        self.start()
+            .checked_add(ticks.floor() as i64)
+            .ok_or(error::OUT_OF_RANGE)
     }
 
     pub fn start(&self) -> i64 {
@@ -164,6 +121,32 @@ impl<'a> Input<'a> {
             sys::AV_NOPTS_VALUE => 0,
             start => start,
         }
+    }
+
+    pub fn avg_fps(&self) -> Option<f64> {
+        let rate = self.stream().avg_frame_rate;
+        (rate.num > 0 && rate.den > 0).then(|| f64::from(rate.num) / f64::from(rate.den))
+    }
+
+    pub fn duration(&self) -> Option<f64> {
+        let stream = self.stream();
+        if stream.duration > 0 {
+            return Some(self.seconds(stream.duration));
+        }
+        // SAFETY: The context is live and borrowed.
+        let context = unsafe { self.context.as_ref() };
+        if context.duration <= 0
+            || context.nb_streams > 1
+                && self.parameters().codec_type == sys::AVMediaType::AVMEDIA_TYPE_AUDIO
+        {
+            return None;
+        }
+        let mut duration = context.duration as f64 / f64::from(sys::AV_TIME_BASE);
+        if context.start_time != sys::AV_NOPTS_VALUE {
+            let start = context.start_time as f64 / f64::from(sys::AV_TIME_BASE);
+            duration -= (self.seconds(self.start()) - start).max(0.);
+        }
+        (duration > 0.).then_some(duration)
     }
 
     pub fn read(&mut self, packet: &mut Packet) -> Result<bool, Error> {
@@ -182,15 +165,7 @@ impl<'a> Input<'a> {
         }
     }
 
-    pub fn seek(&mut self, time: RationalTime) -> Result<(), Error> {
-        if time < RationalTime::ZERO {
-            return Err(error::OUT_OF_RANGE);
-        }
-        let base = self.stream().time_base;
-        let ticks = i128::from(time.ticks()) * i128::from(base.den)
-            / (i128::from(time.ticks_per_second()) * i128::from(base.num));
-        let target =
-            i64::try_from(ticks + i128::from(self.start())).map_err(|_| error::OUT_OF_RANGE)?;
+    pub fn seek(&mut self, target: i64) -> Result<(), Error> {
         // SAFETY: This live input owns the chosen stream and its cursor.
         self.io.check("seek input", unsafe {
             sys::av_seek_frame(
@@ -204,9 +179,14 @@ impl<'a> Input<'a> {
     }
 }
 
-impl Drop for Input<'_> {
+impl<R> Drop for Input<R> {
     fn drop(&mut self) {
         // SAFETY: Closes the format before dropping the separately owned AVIO.
         unsafe { sys::avformat_close_input(&mut self.context.as_ptr()) }
     }
+}
+
+fn seconds(stream: &sys::AVStream, ticks: i64) -> f64 {
+    let base = stream.time_base;
+    ticks as f64 * f64::from(base.num) / f64::from(base.den)
 }

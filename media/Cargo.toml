@@ -3,9 +3,13 @@ name = "lightforest-media"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["ffmpeg"]
+ffmpeg = ["dep:ffmpeg-sys-next", "dep:libc"]
+
 [dependencies]
-ffmpeg-sys-next = { version = "8.1", default-features = false, features = ["avformat", "swscale", "swresample"] }
-libc = "0.2"
+ffmpeg-sys-next = { version = "8.1", optional = true, default-features = false, features = ["avformat", "swscale", "swresample"] }
+libc = { version = "0.2", optional = true }
 thiserror = "2"
 
 [dev-dependencies]
