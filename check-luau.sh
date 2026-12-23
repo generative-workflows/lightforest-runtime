@@ -26,4 +26,4 @@ analyze() {
 }
 analyze runtime/std runtime/tests
 analyze --definitions=@media=media-luau/media.d.luau media-luau/luau media-luau/tests
-analyze --definitions=@media=media-luau/media.d.luau --definitions=@inference=inference/inference.d.luau inference/luau inference/examples inference/tests
+analyze --definitions=@media=media-luau/media.d.luau --definitions=@compute=compute/compute.d.luau compute/luau compute/examples compute/tests

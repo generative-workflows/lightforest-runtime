@@ -1,0 +1,51 @@
+-- Public userdata supplied by the runtime. Names match Luau's typeof tags.
+declare extern type Device with
+    read type: "cpu" | "cuda"
+    read index: number?
+    read name: string
+end
+
+export type NativeDevice = Device
+export type TensorDType = "f32" | "f16" | "bf16" | "f64" | "i64" | "i32" | "i8" | "u8" | "f8_e4m3"
+export type TensorOperand = Tensor | { read shape: {number}, read dtype: TensorDType?, read device: Device }
+
+export type TensorSpan = { read kind: "span", read first: number?, read last: number?, read step: number }
+export type TensorSelector = number | "all" | "ellipsis" | TensorSpan | TensorOperand
+
+declare extern type Tensor with
+    [number | {read [number]: TensorSelector}]: Tensor
+    read shape: {number}
+    read strides: {number}
+    read dtype: TensorDType
+    read device: Device
+    function to(self, device: Device | string, dtype: TensorDType?): Tensor
+    function cpu(self): Tensor
+    function cuda(self, index: number?): Tensor
+    function reshape(self, shape: {number}): Tensor
+    function permute(self, dims: {number}): Tensor
+    function expand(self, shape: {number}): Tensor
+    function squeeze(self, dim: number?): Tensor
+    function unsqueeze(self, dim: number): Tensor
+    function flatten(self, first: number?, last: number?): Tensor
+    function chunk(self, chunks: number, dim: number?): {Tensor}
+    function split(self, size: number, dim: number?): {Tensor}
+    function transpose(self, a: number, b: number): Tensor
+    function slice(self, dim: number, first: number, last: number, step: number?): Tensor
+    function select(self, dim: number, index: number): Tensor
+    function indexSelect(self, dim: number, indices: TensorOperand): Tensor
+    function clone(self): Tensor
+    function contiguous(self): Tensor
+    function __add(self, other: TensorOperand): Tensor
+    function __sub(self, other: TensorOperand): Tensor
+    function __mul(self, other: TensorOperand): Tensor
+    function __div(self, other: TensorOperand): Tensor
+end
+
+-- File returned by @compute/safetensors.map.
+declare extern type Weights with
+    function keys(self): {string}
+    function has(self, name: string): boolean
+    function metadata(self): {[string]: string}
+    function tensor(self, name: string): Tensor
+    function readBytes(self, name: string): buffer
+end

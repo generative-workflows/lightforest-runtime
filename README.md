@@ -34,7 +34,7 @@ Use `call()` to run exported functions with coroutine scheduling.
 |---|---|
 | `@std` | `file`, `fs`, `http`, `io`, `json`, `process`, `task` |
 | `@media` (optional) | `image`, `video`, `audio`, `capture` |
-| `@inference` (optional) | `checkpoint`, `cuda`, `device`, `nn`, `safetensors`, `tensor` |
+| `@compute` (optional) | `checkpoint`, `cuda`, `device`, `nn`, `safetensors`, `tensor` |
 
 The host grants filesystem, HTTP and process access per instance through
 `InstanceConfig`. Grants take effect after initialization and default to denied.
@@ -47,7 +47,7 @@ can still resume the next time the host drives the instance. Drop the instance
 to cancel outstanding tasks.
 For hot reload, instantiate the replacement before retiring the previous instance.
 
-Run the inference example with `cargo run -p lightforest-inference --example 01-hello-world`.
+Run the inference example with `cargo run -p lightforest-compute --example 01-hello-world`.
 
 ## Live capture
 
@@ -102,14 +102,14 @@ Register `lightforest_media_luau::library()` under `media` to enable image,
 video and audio decoding from Luau buffers or paths on the instance's filesystem.
 This library requires FFmpeg. Writers return encoded buffers.
 
-Enable the `media` feature on `lightforest-inference` to add
+Enable the `media` feature on `lightforest-compute` to add
 `tensor.fromImage`, `tensor.fromVideo` and `tensor.fromAudio`. These copy into
 contiguous CPU tensors, preserving sample values and widening unsigned 16-bit
 pixels to `i32`. Color and timing information stay with the image and reader.
 
 ```luau
 local video = require("@media/video")
-local tensor = require("@inference/tensor")
+local tensor = require("@compute/tensor")
 
 return {
     sample = function(path: string)

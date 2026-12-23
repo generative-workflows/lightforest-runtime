@@ -7,7 +7,7 @@ The model API stays the same.
 ## Native tensors and the Luau protocol
 
 Constructors, ordinary operations and safetensors lookups return native
-userdata directly. Import `@inference/tensor` for both native and custom objects.
+userdata directly. Import `@compute/tensor` for both native and custom objects.
 Native bindings are private. Code that previously read `x.data` on an ordinary
 tensor should use `x` itself.
 
@@ -17,7 +17,7 @@ computation is `dequantize`. It returns a native tensor of the logical
 dtype. Here a custom object represents a tensor scaled by a second tensor.
 
 ```lua
-local tensor = require("@inference/tensor")
+local tensor = require("@compute/tensor")
 local ops = {}
 function ops.dequantize(t)
     return t.values * t.scale

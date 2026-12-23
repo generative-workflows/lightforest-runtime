@@ -1,0 +1,43 @@
+local nvfp4 = require("@compute/tensor/quant/nvfp4")
+local nn = require("@compute/nn")
+local tensor = require("@compute/tensor")
+local checkpoint = require("@compute/checkpoint")
+local safetensors = require("@compute/safetensors")
+
+local file = safetensors.map("/fixtures/tiny.safetensors", "cpu")
+local weights = checkpoint.open(file)
+assert(#weights:keys() == 10 and not weights:has("packed.weight_scale"))
+local packed = weights:resolve("packed.weight", {1, 16}) :: nvfp4.NVFP4
+assert(getmetatable(packed).__tensor ~= nil and packed.dtype == nil)
+assert(not pcall(function() tensor.gelu(packed) end))
+local weight = tensor.bind(packed, "bf16") :: nvfp4.NVFP4
+tensor.prefetch({weight})
+local result = tensor.linear(tensor.zeros({2, 16}, "bf16", "cpu"), weight)
+assert(result.shape[1] == 2 and result.shape[2] == 1)
+assert(tensor.gelu(weight).dtype == "bf16")
+assert(weight:slice(2, 2, 4).shape[2] == 3)
+assert(weight[{tensor.all, -1}].shape[1] == 1)
+
+local transposed = weight:transpose(1, 2) :: nvfp4.NVFP4
+assert(transposed.parts == weight.parts and transposed.shape[1] == 16)
+assert(weight.shape[1] == 1 and not weight.transposed)
+assert(getmetatable(transposed).__tensor.dequantize(transposed).shape[2] == 1)
+assert(transposed:transpose(2, 1).shape[1] == 1)
+assert(tensor.linear(tensor.zeros({2, 1}, "bf16", "cpu"), transposed).shape[2] == 16)
+assert(not pcall(function() weight:transpose(0, 2) end))
+assert(#nn.parameters({weight, file:tensor("norm.weight")}) == 2)
+
+local dense = getmetatable(weight).__tensor.dequantize(weight)
+assert(typeof(dense) == "Tensor" and dense.dtype == "bf16")
+assert(tensor.gelu(dense).shape[2] == 16)
+
+local kernel = require("@compute/tensor/kernels/nvfp4")
+assert(table.isfrozen(safetensors) and table.isfrozen(kernel))
+local input = tensor.fromTable(table.create(16, 1), "bf16", "cpu")
+local bias = tensor.zeros({1}, "bf16", "cpu")
+local linear = assert(kernel.linear)
+local direct = linear(input, weight.parts, weight.shape, bias, "bf16")
+assert(direct.dtype == "bf16" and direct.shape[1] == 1)
+assert(not pcall(linear, input, weight.parts, {2, 16}, nil, "bf16"))
+assert(not pcall(linear, input, weight.parts, weight.shape, input, "bf16"))
+assert(not pcall(linear, input, weight.parts, weight.shape, nil, "f32"))

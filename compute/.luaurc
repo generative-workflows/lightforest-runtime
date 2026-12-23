@@ -1,0 +1,4 @@
+{
+    "languageMode": "strict",
+    "aliases": { "compute": "./luau", "media": "../media-luau/luau" }
+}
