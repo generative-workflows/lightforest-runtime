@@ -34,7 +34,8 @@ Use `call()` to run exported functions with coroutine scheduling.
 |---|---|
 | `@std` | `file`, `fs`, `http`, `io`, `json`, `process`, `task` |
 | `@media` (optional) | `image`, `video`, `audio`, `capture` |
-| `@compute` (optional) | `checkpoint`, `cuda`, `device`, `nn`, `safetensors`, `tensor` |
+| `@compute` (workers) | `checkpoint`, `cuda`, `device`, `nn`, `safetensors`, `tensor` |
+| `@compute` (callers) | `jobs` |
 
 The host grants filesystem, HTTP and process access per instance through
 `InstanceConfig`. Grants take effect after initialization and default to denied.
@@ -48,6 +49,62 @@ to cancel outstanding tasks.
 For hot reload, instantiate the replacement before retiring the previous instance.
 
 Run the inference example with `cargo run -p lightforest-compute --example 01-hello-world`.
+
+## Compute jobs
+
+A compute script is a Luau module. Export `run` for a single operation.
+
+```luau
+return {
+    name = "Double",
+    run = function(input)
+        return { value = 2 * input.value }
+    end,
+}
+```
+
+Register the compiled module with `registry.register("double", module, config).await?`.
+Install `lightforest_compute::jobs::library(registry)` under `compute` in the
+calling runtime. Choose the worker's libraries when compiling its module.
+Each call gets a fresh VM on its own thread.
+
+```luau
+local jobs = require("@compute/jobs")
+local operation = jobs.discover().double
+local job = jobs.submit("double", { input = { value = 21 } })
+print(operation.name, job:await().value)
+```
+
+- For setup, export `init(config, id)` in place of `run`. It returns the
+  function that handles `input`. Pass selected weights in `request.config`
+  and per-call data in `request.input`. An operation with only `run` takes
+  no configuration. Run `cargo run -p lightforest-compute --example 02-jobs`
+  to try a caller-selected safetensors file.
+- An optional `discover()` returns a map from local IDs to descriptors.
+  The host runs discovery in a disposable VM. A successful registration
+  replaces the module's entries together. Callers use `module/id` and
+  the script gets the local ID in `init(config, id)` and `run(input, socket, id)`.
+  Descriptors can supply `name`, `description` and JSON Schemas for
+  `config`, `input` and `output`. Schemas are descriptive only.
+- Arguments and results are tables with string keys. Values can contain
+  JSON data, Luau buffers and open files. Use `@std/json` for null and
+  empty arrays. Buffers are copied across VMs. Passing a file shares the
+  open file and preserves its permissions. No cursor position is transferred.
+  In Luau, each new handle starts `:write()` at byte zero without truncating
+  the file. Append mode still writes at EOF. Writes are ordered per handle.
+  Coordinate overlapping writes across handles.
+  Pass a writable file for output or use `Registry::new` to grant the worker
+  an output directory through `InstanceConfig`.
+  Default workers have no filesystem mounts.
+- `local job, socket = jobs.connect(id, request)` adds a host-created Tokio
+  byte stream. Use `socket.reader` and `socket.writer` as ordinary `@std/io`
+  streams. Close the writer to signal EOF and drain the reader before
+  awaiting the job. The stream applies backpressure in each direction.
+- Await a job once. Script errors surface at `job:await()`. Another coroutine
+  can call `job:cancel()` to interrupt Luau or wake a suspended job.
+  Cancellation takes effect after module loading and cannot preempt a
+  blocking native call. The host can bound top-level Luau execution with
+  `InstanceConfig::execution_limit`.
 
 ## Live capture
 
@@ -99,8 +156,11 @@ To exercise real devices, run `cargo test -p lightforest-capture --test hardware
 ## Media and inference
 
 Register `lightforest_media_luau::library()` under `media` to enable image,
-video and audio decoding from Luau buffers or paths on the instance's filesystem.
-This library requires FFmpeg. Writers return encoded buffers.
+video and audio decoding from open files, Luau buffers or paths on the
+instance's filesystem. This library requires FFmpeg. Audio and video writers
+return encoded buffers by default. A final, seekable file argument, as in
+`video.writer("ffv1", 30, file)`, truncates the file and streams output
+directly into it. Call `:finish()` to flush the encoder.
 
 Enable the `media` feature on `lightforest-compute` to add
 `tensor.fromImage`, `tensor.fromVideo` and `tensor.fromAudio`. These copy into

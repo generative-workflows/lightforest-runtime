@@ -54,6 +54,15 @@ end
 
 export type NativeVideoWriter = VideoWriter
 
+declare extern type VideoFileWriter with
+    --[[ Appends a picture for the given seconds or one frame at the default rate. ]]
+    function write(self, image: Image, duration: number?): ()
+    --[[ Flushes the encoder and consumes the writer. ]]
+    function finish(self): ()
+end
+
+export type NativeVideoFileWriter = VideoFileWriter
+
 declare extern type Audio with
     read sampleRate: number
     read channels: number
@@ -86,6 +95,15 @@ end
 export type NativeAudio = Audio
 export type NativeAudioReader = AudioReader
 export type NativeAudioWriter = AudioWriter
+
+declare extern type AudioFileWriter with
+    --[[ Appends audio at the same sample rate and channel count as the first block. ]]
+    function write(self, block: Audio): ()
+    --[[ Flushes the encoder and consumes the writer. ]]
+    function finish(self): ()
+end
+
+export type NativeAudioFileWriter = AudioFileWriter
 
 export type CaptureVideoFormat = { read width: number, read height: number, read fps: number }
 export type CaptureAudioFormat = { read sampleRate: number, read channels: number }

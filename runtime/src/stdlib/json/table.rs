@@ -1,4 +1,16 @@
-use mlua::{Lua, Result, Table, Value};
+use mlua::{Lua, MetaMethod, Result, Table, UserData, UserDataFields, UserDataMethods, Value};
+
+pub struct JsonNull;
+
+impl UserData for JsonNull {
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        fields.add_meta_field(MetaMethod::Type, "JsonNull");
+    }
+
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_meta_method(MetaMethod::ToString, |_, _, ()| Ok("null"));
+    }
+}
 
 pub enum Shape {
     Array(usize),

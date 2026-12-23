@@ -3,15 +3,15 @@ export type PixelFormat = MediaPixelFormat
 export type ColorInfo = MediaColorInfo
 
 type Native = {
-    decode: (string | buffer) -> Image,
+    decode: (string | buffer | NativeFile) -> Image,
     fromBuffer: (buffer, number, number, PixelFormat, ColorInfo?) -> Image,
 }
 
 local native: Native = ...
 local image = {}
 
---[[ Decodes the first picture from an instance path or encoded bytes. ]]
-function image.decode(source: string | buffer): Image
+--[[ Decodes the first picture from a path, open file, or encoded bytes. ]]
+function image.decode(source: string | buffer | NativeFile): Image
     return native.decode(source)
 end
 

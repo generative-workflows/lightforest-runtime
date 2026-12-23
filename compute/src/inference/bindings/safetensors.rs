@@ -1,5 +1,7 @@
-use lightforest_runtime::InstanceContext;
-use lightforest_runtime::mlua::{Error, Lua, Result, Table, UserData, UserDataMethods};
+use lightforest_runtime::mlua::{
+    Error, FromLua, Lua, Result, Table, UserData, UserDataMethods, Value,
+};
+use lightforest_runtime::{File, InstanceContext};
 
 use crate::inference::{safetensors::Weights, tensor::Device};
 
@@ -25,8 +27,13 @@ pub fn module(lua: &Lua) -> Result<Table> {
     let module = lua.create_table()?;
     module.set(
         "map",
-        lua.create_function(|lua, (path, device): (String, Device)| {
-            let file = InstanceContext::filesystem(lua)?.open(&path)?;
+        lua.create_function(|lua, (source, device): (Value, Device)| {
+            let file = match source {
+                Value::String(path) => {
+                    File::from(InstanceContext::filesystem(lua)?.open(&path.to_str()?)?)
+                }
+                value => File::from_lua(value, lua)?,
+            };
             Weights::map(file, device).map_err(Error::external)
         })?,
     )?;

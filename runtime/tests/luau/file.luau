@@ -16,6 +16,10 @@ local function read(f: file.File)
     assert(buffer.tostring(task.join(a)) == "bcd")
 end
 
+local function write(f: file.File)
+    f:write("hello")
+end
+
 local function invalid(f: file.File)
     for _, n in {-1, 0.5, 0 / 0, math.huge, 2 ^ 53} do
         assert(not pcall(function() f:read(n, 1) end))
@@ -53,4 +57,4 @@ local function cancel(f: file.File)
     assert(not finished)
 end
 
-return { read = read, invalid = invalid, large = large, ioFailure = ioFailure, cancel = cancel }
+return { read = read, write = write, invalid = invalid, large = large, ioFailure = ioFailure, cancel = cancel }

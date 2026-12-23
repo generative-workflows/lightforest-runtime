@@ -5,14 +5,14 @@ local devices = require("@lib/device")
 export type File = Weights
 
 type Native = {
-    map: (string, devices.DeviceLike) -> File,
+    map: (string | NativeFile, devices.DeviceLike) -> File,
 }
 
 local native: Native = ...
 local safetensors = {}
 
---[[ Maps a safetensors file from the instance filesystem for use on the requested device. ]]
-function safetensors.map(path: string, device: devices.DeviceLike): File
+--[[ Maps a safetensors path or readable file for use on the requested device. ]]
+function safetensors.map(path: string | NativeFile, device: devices.DeviceLike): File
     return native.map(path, device)
 end
 

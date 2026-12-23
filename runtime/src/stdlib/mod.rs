@@ -8,6 +8,8 @@ mod task;
 
 use crate::{Library, include_library};
 
+pub use json::{JsonShape, JsonValue};
+
 pub fn library() -> Library {
     include_library!("$CARGO_MANIFEST_DIR/std")
         .native("file", file::module)

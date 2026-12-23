@@ -18,13 +18,15 @@ mod runtime;
 mod stdlib;
 
 pub use mlua;
-pub use native::filesystem::{FilesystemAccess, FilesystemContext};
+pub use native::filesystem::{File, FilesystemAccess, FilesystemContext};
 pub use native::http::{HttpAccess, HttpHeaders, HttpPolicy, Origin};
+pub use native::io::{ReadStream, WriteStream};
 pub use native::process::{ProcessPolicy, ProcessRequest};
 pub use runtime::{
     Capabilities, Instance, InstanceConfig, InstanceContext, Library, Module, Runtime,
     RuntimeBuilder,
 };
+pub use stdlib::{JsonShape, JsonValue};
 
 #[doc(hidden)]
 pub use runtime::embedded as __embedded;

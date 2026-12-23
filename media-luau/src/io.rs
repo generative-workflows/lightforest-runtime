@@ -1,8 +1,10 @@
-use std::io::{Read, Seek};
+use std::io::{Cursor, Read, Seek};
 
 use bytemuck::{Pod, cast_slice_mut};
-use lightforest_runtime::InstanceContext;
+use either::Either;
 use lightforest_runtime::mlua::{Buffer, Error, FromLua, Lua, Result, Value};
+use lightforest_runtime::{File, InstanceContext};
+use positioned_io::SizeCursor;
 
 pub trait ReadSeek: Read + Seek {}
 impl<T: Read + Seek> ReadSeek for T {}
@@ -20,7 +22,8 @@ impl FromLua for Source {
                 Ok(Self(Box::new(file)))
             }
             Value::Buffer(bytes) => Ok(Self(Box::new(bytes.cursor()))),
-            _ => Err(Error::runtime("expected a path or an encoded buffer")),
+            Value::UserData(_) => Ok(Self(Box::new(SizeCursor::new(File::from_lua(value, lua)?)))),
+            _ => Err(Error::runtime("expected a path, file or encoded buffer")),
         }
     }
 }
@@ -44,4 +47,22 @@ pub fn read_buffer<T: Pod>(bytes: Buffer) -> Result<Vec<T>> {
     let mut values = vec![T::zeroed(); bytes.len() / size_of::<T>()];
     bytes.cursor().read_exact(cast_slice_mut(&mut values))?;
     Ok(values)
+}
+
+/// Keep the buffer-returning API for small encodes. Files bypass the buffer.
+pub type Output = Either<Cursor<Vec<u8>>, SizeCursor<File>>;
+
+pub fn output(lua: &Lua, value: Value) -> Result<Output> {
+    let Some(file) = Option::<File>::from_lua(value, lua)? else {
+        return Ok(Either::Left(Cursor::default()));
+    };
+    file.set_len(0)?;
+    Ok(Either::Right(SizeCursor::new(file)))
+}
+
+pub fn finish(lua: &Lua, output: Output) -> Result<Option<Buffer>> {
+    output
+        .left()
+        .map(|bytes| lua.create_buffer(bytes.into_inner()))
+        .transpose()
 }

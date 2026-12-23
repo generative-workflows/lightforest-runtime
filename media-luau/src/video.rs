@@ -1,5 +1,3 @@
-use std::io::Cursor;
-
 use lightforest_media::{IndexedVideo, Video, VideoFormat, VideoReader, VideoWriter, video};
 use lightforest_runtime::mlua::{
     AnyUserData, Error, Lua, MetaMethod, Result, Table, UserData, UserDataFields, UserDataMethods,
@@ -7,7 +5,7 @@ use lightforest_runtime::mlua::{
 };
 
 use crate::Image;
-use crate::io::{Count, Input, Source};
+use crate::io::{self, Count, Input, Output, Source};
 
 struct Reader(VideoReader<Input>);
 struct Indexed(IndexedVideo<Input>);
@@ -84,7 +82,7 @@ impl UserData for Indexed {
     }
 }
 
-struct Writer(VideoWriter<Cursor<Vec<u8>>>);
+struct Writer(VideoWriter<Output>);
 
 impl UserData for Writer {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
@@ -108,7 +106,7 @@ impl UserData for Writer {
                 .0
                 .finish()
                 .map_err(Error::external)?;
-            lua.create_buffer(output.into_inner())
+            io::finish(lua, output)
         });
     }
 }
@@ -129,7 +127,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
     )?;
     module.set(
         "writer",
-        lua.create_function(|_, (name, fps): (String, f64)| {
+        lua.create_function(|lua, (name, fps, file): (String, f64, Value)| {
             let format = match name.as_str() {
                 "h264" => VideoFormat::H264,
                 "h265" => VideoFormat::H265,
@@ -139,7 +137,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
                 "ffv1" => VideoFormat::Ffv1,
                 _ => return Err(Error::runtime("unknown video format")),
             };
-            VideoWriter::new(Cursor::default(), format, fps)
+            VideoWriter::new(io::output(lua, file)?, format, fps)
                 .map(Writer)
                 .map_err(Error::external)
         })?,

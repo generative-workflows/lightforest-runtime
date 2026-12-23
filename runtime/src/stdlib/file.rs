@@ -7,10 +7,15 @@ use crate::native::filesystem::{self, File, OpenMode};
 use crate::runtime::Executor;
 use lightforest_scheduler::cancellation_token;
 use mlua::{
-    Error, IntoLua, Lua, MetaMethod, Result, Table, UserData, UserDataFields, UserDataMethods,
-    Value,
+    Error, FromLua, IntoLua, Lua, MetaMethod, Result, Table, UserData, UserDataFields,
+    UserDataMethods, UserDataRef, Value,
 };
+use positioned_io::WriteAt;
+use std::io::{self, Write};
 use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::spawn_blocking;
+use tokio_util::sync::CancellationToken;
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -38,19 +43,78 @@ pub fn checked_size(size: u64) -> Result<u64> {
     Ok(size)
 }
 
-struct Handle(Option<File>);
+// Only the file crosses VMs. Each Luau handle owns its sequential writer.
+enum Handle {
+    Open {
+        file: File,
+        writes: Option<mpsc::UnboundedSender<WriteRequest>>,
+    },
+    Closed,
+}
+
+struct WriteRequest {
+    bytes: Vec<u8>,
+    cancel: CancellationToken,
+    done: oneshot::Sender<io::Result<()>>,
+}
+
+async fn write_loop(
+    mut writer: impl Write + Send + 'static,
+    mut requests: mpsc::UnboundedReceiver<WriteRequest>,
+) {
+    while let Some(request) = requests.recv().await {
+        let job = spawn_blocking(move || {
+            let result = if request.cancel.is_cancelled() {
+                Err(io::ErrorKind::Interrupted.into())
+            } else {
+                writer.write_all(&request.bytes)
+            };
+            let _ = request.done.send(result);
+            writer
+        });
+        let Ok(next) = job.await else { break };
+        writer = next;
+    }
+}
 
 impl Handle {
     fn file(&self) -> Result<&File> {
-        self.0
-            .as_ref()
-            .ok_or_else(|| Error::runtime("file is closed"))
+        match self {
+            Self::Open { file, .. } => Ok(file),
+            Self::Closed => Err(Error::runtime("file is closed")),
+        }
+    }
+
+    fn writer(&mut self, lua: &Lua) -> Result<&mpsc::UnboundedSender<WriteRequest>> {
+        let Self::Open { file, writes } = self else {
+            return Err(Error::runtime("file is closed"));
+        };
+        if let Some(tx) = writes {
+            return Ok(tx);
+        }
+        let writer = filesystem::writer(file.clone())?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        lua.app_data_ref::<Arc<Executor>>()
+            .ok_or_else(|| Error::runtime("file writes unavailable during initialization"))?
+            .handle()?
+            .spawn(write_loop(writer, rx));
+        Ok(writes.insert(tx))
+    }
+}
+
+impl FromLua for File {
+    fn from_lua(value: Value, lua: &Lua) -> Result<Self> {
+        Ok(UserDataRef::<Handle>::from_lua(value, lua)?.file()?.clone())
     }
 }
 
 impl IntoLua for File {
     fn into_lua(self, lua: &Lua) -> Result<Value> {
-        Handle(Some(self)).into_lua(lua)
+        Handle::Open {
+            file: self,
+            writes: None,
+        }
+        .into_lua(lua)
     }
 }
 
@@ -79,26 +143,29 @@ impl UserData for Handle {
                 .map(Bytes)
             },
         );
-        methods.add_async_method("write", |lua, handle, data| async move {
-            let file = handle.file()?.clone();
+        methods.add_async_method_mut("write", |lua, mut handle, data| async move {
             let bytes = input(data)?;
-            let token = cancellation_token(&lua)?;
-            let executor = lua
-                .app_data_ref::<Arc<Executor>>()
-                .ok_or_else(|| Error::runtime("file writes unavailable during initialization"))?
-                .clone();
+            let cancel = cancellation_token(&lua)?;
+            let tx = handle.writer(&lua)?;
+            let (done, result) = oneshot::channel();
+            tx.send(WriteRequest {
+                bytes,
+                cancel,
+                done,
+            })
+            .map_err(|_| Error::runtime("file writer stopped"))?;
             drop(handle);
             drop(lua);
-            Ok(file.write(executor.handle()?, bytes, token).await?)
+            Ok(result.await.map_err(Error::external)??)
         });
         methods.add_async_method(
             "writeAt",
             |lua, handle, (data, offset): (Value, Value)| async move {
-                let file = handle.file()?.clone();
+                let mut file = handle.file()?.clone();
                 drop(handle);
                 let offset = required(offset, "offset")?;
                 let bytes = input(data)?;
-                blocking(lua, move || file.write_at(&bytes, offset)).await
+                blocking(lua, move || file.write_all_at(offset, &bytes)).await
             },
         );
         methods.add_async_method("setLen", |lua, handle, length| async move {
@@ -108,7 +175,7 @@ impl UserData for Handle {
             blocking(lua, move || file.set_len(length)).await
         });
         methods.add_method_mut("close", |_, handle, ()| {
-            handle.0.take();
+            *handle = Handle::Closed;
             Ok(())
         });
     }

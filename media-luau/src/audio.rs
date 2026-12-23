@@ -1,19 +1,17 @@
-use std::io::Cursor;
-
 use bytemuck::cast_slice;
 use lightforest_media::{Audio as Samples, AudioFormat, AudioReader, AudioWriter, audio};
 use lightforest_runtime::mlua::{
     AnyUserData, Buffer, Error, Lua, MetaMethod, Result, Table, UserData, UserDataFields,
-    UserDataMethods, UserDataRef,
+    UserDataMethods, UserDataRef, Value,
 };
 
-use crate::io::{Count, Input, Source, read_buffer};
+use crate::io::{self, Count, Input, Output, Source, read_buffer};
 
 /// Immutable interleaved samples that other native libraries can borrow.
 pub struct Audio(pub Samples);
 
 struct Reader(AudioReader<Input>);
-struct Writer(AudioWriter<Cursor<Vec<u8>>>);
+struct Writer(AudioWriter<Output>);
 
 impl UserData for Audio {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
@@ -65,7 +63,7 @@ impl UserData for Writer {
                 .0
                 .finish()
                 .map_err(Error::external)?;
-            lua.create_buffer(output.into_inner())
+            io::finish(lua, output)
         });
     }
 }
@@ -95,7 +93,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
     )?;
     module.set(
         "writer",
-        lua.create_function(|_, name: String| {
+        lua.create_function(|lua, (name, file): (String, Value)| {
             let format = match name.as_str() {
                 "wav" => AudioFormat::Wav,
                 "flac" => AudioFormat::Flac,
@@ -104,7 +102,7 @@ pub fn module(lua: &Lua) -> Result<Table> {
                 "opus" => AudioFormat::Opus,
                 _ => return Err(Error::runtime("unknown audio format")),
             };
-            AudioWriter::new(Cursor::default(), format)
+            AudioWriter::new(io::output(lua, file)?, format)
                 .map(Writer)
                 .map_err(Error::external)
         })?,

@@ -58,6 +58,7 @@ shared:close()
 local readonly = file.open(other)
 assert(not pcall(function() readonly:write("") end))
 assert(not pcall(function() readonly:writeAt("", 0) end))
+assert(not pcall(function() readonly:writeAt("", 0) end))
 assert(not pcall(function() readonly:setLen(0) end))
 readonly:close()
 

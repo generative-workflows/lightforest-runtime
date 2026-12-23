@@ -11,7 +11,7 @@ use cap_std::{
     fs::{self as cap, Dir, Metadata},
 };
 
-pub use file::{File, OpenMode};
+pub use file::{File, OpenMode, writer};
 
 /// Access granted to files and directories under one virtual mount.
 #[derive(Clone, Copy, PartialEq, Eq)]

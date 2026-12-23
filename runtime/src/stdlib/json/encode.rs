@@ -5,19 +5,22 @@ use std::fmt::{Display, Write};
 use mlua::{Error, LuaString, Result, Table, Value};
 use serde_json::{Map, Number, Value as Json};
 
-use super::JsonNull;
-use super::table::{self, Shape};
+use super::table::{self, JsonNull, Shape};
 
 // serde_json's default budget starts at 128 and rejects the container that reaches zero.
 const MAX_DEPTH: usize = 127;
 
 pub fn encode(value: Value, marker: &Table) -> Result<String> {
+    serde_json::to_string(&from_luau(value, marker)?).map_err(Error::external)
+}
+
+pub fn from_luau(value: Value, marker: &Table) -> Result<Json> {
     let mut encoder = Encoder {
         marker,
         ancestors: HashSet::new(),
         path: String::from("$"),
     };
-    serde_json::to_string(&encoder.value(value)?).map_err(Error::external)
+    encoder.value(value)
 }
 
 struct Encoder<'a> {

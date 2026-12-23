@@ -12,7 +12,7 @@ pub fn decode(lua: &Lua, source: Value, marker: &Table, null: &AnyUserData) -> R
     to_luau(lua, json, marker, null)
 }
 
-fn to_luau(lua: &Lua, json: Json, marker: &Table, null: &AnyUserData) -> Result<Value> {
+pub fn to_luau(lua: &Lua, json: Json, marker: &Table, null: &AnyUserData) -> Result<Value> {
     Ok(match json {
         Json::Null => Value::UserData(null.clone()),
         Json::Bool(b) => Value::Boolean(b),

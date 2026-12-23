@@ -100,3 +100,13 @@ fn a_pending_read_yields_and_can_be_cancelled() {
     );
     drop(release);
 }
+
+#[test]
+fn an_open_file_does_not_retain_the_writer_executor() {
+    let executor = Arc::new(Executor::default());
+    let owner = Arc::downgrade(&executor);
+    let file = File::new(tempfile().unwrap(), OpenMode::WriteRead);
+    run("write", file.clone(), executor);
+    assert!(owner.upgrade().is_none());
+    assert_eq!(file.read(0, None, 8).unwrap(), b"hello");
+}
