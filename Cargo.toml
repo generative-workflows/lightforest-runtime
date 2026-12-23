@@ -1,4 +1,4 @@
 [workspace]
 resolver = "3"
-members = ["dist", "inference", "media", "media-luau", "runtime", "scheduler"]
+members = ["capture", "dist", "inference", "media", "media-luau", "runtime", "scheduler"]
 default-members = ["runtime", "scheduler", "dist"]

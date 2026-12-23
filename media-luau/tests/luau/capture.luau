@@ -1,0 +1,38 @@
+local task = require("@std/task")
+local capture = require("@media/capture")
+
+local function run(camera: capture.VideoStream, mic: capture.AudioStream, publish: () -> ())
+    local frames: capture.BufferedVideoStream = camera:buffered(2)
+    local audio: capture.BufferedAudioStream = mic:buffered(4)
+    assert(frames.width == 1 and frames.height == 1 and frames.fps == 30)
+    assert(audio.sampleRate == 48000 and audio.channels == 2)
+    assert(not pcall(function()
+        camera:read()
+    end))
+    assert(frames:tryRead() == nil)
+    assert(audio:tryRead(1) == nil)
+    publish()
+    local finished = false
+    local reader = task.spawn(function()
+        local frame = frames:readLatest()
+        assert(frame.sequence == 4 and frame.timestamp >= 0)
+        assert(buffer.readu8(frame.image:toBuffer(), 0) == 4)
+        finished = true
+    end)
+    assert(not finished, "even a ready capture read must yield")
+    task.join(reader)
+    assert(finished)
+    local samples, timestamp, first = audio:read(4)
+    assert(#samples == 4 and timestamp >= 0 and first == 1)
+    assert(buffer.readf32(samples:toBuffer(), 0) == 2)
+    assert(not pcall(function()
+        audio:read(0)
+    end))
+    frames:close()
+    audio:close()
+    assert(not pcall(function()
+        frames:read()
+    end))
+end
+
+return { run = run }

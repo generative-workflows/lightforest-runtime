@@ -1,5 +1,6 @@
 //! Native media values and readers for Luau. Register with the host's chosen namespace.
 mod audio;
+mod capture;
 mod image;
 mod io;
 mod video;
@@ -13,6 +14,8 @@ pub use image::Image;
 pub fn library() -> Library {
     include_library!("$CARGO_MANIFEST_DIR/luau")
         .native("audio", audio::module)
+        .native("capture", capture::module)
         .native("image", image::module)
         .native("video", video::module)
+        .initialize(capture::initialize)
 }

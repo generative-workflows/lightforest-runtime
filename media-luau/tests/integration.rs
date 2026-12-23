@@ -87,3 +87,37 @@ fn paths_require_the_calling_instances_mount() {
         block_on(instance.call::<()>(check, allowed)).unwrap();
     }
 }
+
+#[test]
+fn capture_is_available_without_initializing_a_device() {
+    run(
+        r#"
+        local capture = require("@media/capture")
+        assert(type(capture.cameras) == "function")
+        assert(type(capture.microphones) == "function")
+    "#,
+        Capabilities::new(),
+    );
+}
+
+#[test]
+#[ignore = "opens the default audio input"]
+fn capture_microphone() {
+    run(
+        r#"
+        local capture = require("@media/capture")
+        local mic = assert(capture.microphones()[1])
+        assert(mic.id and mic.name and #mic:formats() > 0)
+        assert(not pcall(function() mic:open({sampleRate = 0}) end))
+        assert(not pcall(function() mic:open({channels = 1.5}) end))
+        local stream = mic:open(mic.defaultFormat)
+        assert(stream.sampleRate == mic.defaultFormat.sampleRate)
+        assert(stream.channels == mic.defaultFormat.channels)
+        local audio, timestamp, first = stream:read(128)
+        assert(#audio == 128 and audio.channels == stream.channels)
+        assert(timestamp >= 0 and first >= 0)
+        stream:close()
+    "#,
+        Capabilities::new(),
+    );
+}

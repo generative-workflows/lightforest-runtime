@@ -86,3 +86,85 @@ end
 export type NativeAudio = Audio
 export type NativeAudioReader = AudioReader
 export type NativeAudioWriter = AudioWriter
+
+export type CaptureVideoFormat = { read width: number, read height: number, read fps: number }
+export type CaptureAudioFormat = { read sampleRate: number, read channels: number }
+export type CaptureAudioRange = { read minSampleRate: number, read maxSampleRate: number, read channels: number }
+export type CaptureVideoFrame = { read image: Image, read timestamp: number, read sequence: number }
+
+declare extern type BufferedVideoStream with
+    read width: number
+    read height: number
+    read fps: number
+    --[[ Yields for the oldest unread frame. ]]
+    function read(self): CaptureVideoFrame
+    --[[ Yields for the newest frame, discarding any backlog. ]]
+    function readLatest(self): CaptureVideoFrame
+    --[[ Returns nil immediately if no frame is available. ]]
+    function tryRead(self): CaptureVideoFrame?
+    function close(self): ()
+end
+
+declare extern type CaptureVideoStream with
+    read width: number
+    read height: number
+    read fps: number
+    --[[ Consumes this handle. Retains up to capacity frames, evicting the oldest. ]]
+    function buffered(self, capacity: number): BufferedVideoStream
+    --[[ Yields for the next frame. Only the newest unread frame is retained. ]]
+    function read(self): CaptureVideoFrame
+    --[[ Returns nil immediately if no frame is available. ]]
+    function tryRead(self): CaptureVideoFrame?
+    function close(self): ()
+end
+
+declare extern type BufferedAudioStream with
+    read sampleRate: number
+    read channels: number
+    --[[ Yields for count samples per channel. Returns audio, time in seconds and zero-based first sample. ]]
+    function read(self, count: number): (Audio, number, number)
+    --[[ Returns three nils without consuming a partial read. ]]
+    function tryRead(self, count: number): (Audio?, number?, number?)
+    function close(self): ()
+end
+
+declare extern type CaptureAudioStream with
+    read sampleRate: number
+    read channels: number
+    --[[ Consumes this handle. Retains up to capacity samples per channel. ]]
+    function buffered(self, capacity: number): BufferedAudioStream
+    --[[ Yields for count samples per channel. Returns audio, time in seconds and zero-based first sample. ]]
+    function read(self, count: number): (Audio, number, number)
+    --[[ Returns three nils without consuming a partial read. ]]
+    function tryRead(self, count: number): (Audio?, number?, number?)
+    function close(self): ()
+end
+
+declare extern type Camera with
+    read id: string
+    read name: string
+    read description: string?
+    read isDefault: boolean
+    read defaultFormat: CaptureVideoFormat
+    function formats(self): {CaptureVideoFormat}
+    --[[ Requests exact settings for specified fields. Omit all settings for the default. ]]
+    function open(self, request: { width: number?, height: number?, fps: number? }?): CaptureVideoStream
+end
+
+declare extern type Microphone with
+    read id: string
+    read name: string
+    read description: string?
+    read isDefault: boolean
+    read defaultFormat: CaptureAudioFormat
+    function formats(self): {CaptureAudioRange}
+    --[[ Requests exact settings for specified fields. Omit all settings for the default. ]]
+    function open(self, request: { sampleRate: number?, channels: number? }?): CaptureAudioStream
+end
+
+export type NativeBufferedVideoStream = BufferedVideoStream
+export type NativeBufferedAudioStream = BufferedAudioStream
+export type NativeVideoStream = CaptureVideoStream
+export type NativeAudioStream = CaptureAudioStream
+export type NativeCamera = Camera
+export type NativeMicrophone = Microphone
