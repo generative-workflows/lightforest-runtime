@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use bytemuck::cast_slice;
 use lightforest_media::{
     ColorInfo, ColorPrimaries, ColorTransfer, Image as Pixels, ImageBuffer, image,
@@ -9,8 +11,14 @@ use lightforest_runtime::mlua::{
 
 use crate::io::{Count, Source, read_buffer};
 
-/// An immutable image owned by the VM. Other native libraries can borrow its pixels.
-pub struct Image(pub Pixels);
+/// Immutable pixels shared with other native libraries.
+pub struct Image(pub Arc<Pixels>);
+
+impl From<Pixels> for Image {
+    fn from(pixels: Pixels) -> Self {
+        Self(Arc::new(pixels))
+    }
+}
 
 const PRIMARIES: &[(&str, ColorPrimaries)] = &[
     ("unknown", ColorPrimaries::Unknown),
@@ -57,13 +65,13 @@ macro_rules! formats {
     ($($name:literal => $variant:ident, $convert:ident;)+) => {
         impl Image {
             fn format(&self) -> &'static str {
-                match self.0 {
+                match self.0.as_ref() {
                     $(Pixels::$variant(_) => $name,)+
                 }
             }
 
             fn bytes(&self) -> &[u8] {
-                match &self.0 {
+                match self.0.as_ref() {
                     $(Pixels::$variant(img) => cast_slice(img.pixels()),)+
                 }
             }
@@ -84,18 +92,18 @@ macro_rules! formats {
                     },)+
                     _ => return Err(Error::runtime("unknown pixel format")),
                 };
-                Ok(Self(pixels))
+                Ok(Self::from(pixels))
             }
 
             fn convert(&self, format: &str) -> Result<Self> {
                 let pixels = match format {
                     $($name => {
-                        let image = self.0.clone().$convert().map_err(Error::external)?;
+                        let image = self.0.as_ref().clone().$convert().map_err(Error::external)?;
                         Pixels::$variant(image)
                     },)+
                     _ => return Err(Error::runtime("unknown pixel format")),
                 };
-                Ok(Self(pixels))
+                Ok(Self::from(pixels))
             }
         }
     };
@@ -145,7 +153,9 @@ pub fn module(lua: &Lua) -> Result<Table> {
     module.set(
         "decode",
         lua.create_function(|_, Source(input)| {
-            image::decode(input).map(Image).map_err(Error::external)
+            image::decode(input)
+                .map(Image::from)
+                .map_err(Error::external)
         })?,
     )?;
     type Args = (Buffer, Count<u32>, Count<u32>, String, Option<Table>);

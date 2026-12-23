@@ -13,7 +13,7 @@ struct Reader(VideoReader<Input>);
 struct Indexed(IndexedVideo<Input>);
 
 fn images(video: Video) -> Vec<Image> {
-    video.into_iter().map(Image).collect()
+    video.into_iter().map(Image::from).collect()
 }
 
 impl UserData for Reader {
@@ -27,7 +27,7 @@ impl UserData for Reader {
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method_mut("read", |_, reader, ()| {
-            Ok(reader.0.read().map_err(Error::external)?.map(Image))
+            Ok(reader.0.read().map_err(Error::external)?.map(Image::from))
         });
         methods.add_method_mut("seek", |_, reader, seconds| {
             reader.0.seek(seconds).map_err(Error::external)
@@ -57,7 +57,11 @@ impl UserData for Indexed {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_meta_method(MetaMethod::Len, |_, video, ()| Ok(video.0.len()));
         methods.add_method_mut("frame", |_, video, n| {
-            video.0.frame(index(n)?).map(Image).map_err(Error::external)
+            video
+                .0
+                .frame(index(n)?)
+                .map(Image::from)
+                .map_err(Error::external)
         });
         methods.add_method_mut("batch", |_, video, request: Table| {
             // Count all keys so a hole cannot silently truncate the request.

@@ -18,7 +18,7 @@ pub fn register(lua: &Lua, native: &Table) -> Result<()> {
             let frames = (1..=count)
                 .map(|i| video.raw_get::<UserDataRef<Image>>(i))
                 .collect::<Result<Vec<_>>>()?;
-            let images: Vec<_> = frames.iter().map(|frame| &frame.0).collect();
+            let images: Vec<_> = frames.iter().map(|frame| frame.0.as_ref()).collect();
             Tensor::from_video(&images).map_err(Error::external)
         })?,
     )?;
