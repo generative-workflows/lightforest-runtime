@@ -2,6 +2,7 @@
 name = "lightforest-compute"
 version = "0.1.0"
 edition = "2024"
+links = "lightforest_compute"
 
 [features]
 media = ["dep:bytemuck", "dep:lightforest-media", "dep:lightforest-media-luau"]

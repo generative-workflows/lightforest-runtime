@@ -134,6 +134,11 @@ static rust::Vec<T> copy_array(at::ArrayRef<T> input) {
     return result;
 }
 
+rust::Slice<const uint8_t> bytes(const Handle& t) {
+    TORCH_CHECK(t.is_cpu() && t.is_contiguous(), "expected contiguous CPU storage");
+    return {static_cast<const uint8_t*>(t.const_data_ptr()), t.nbytes()};
+}
+
 rust::Vec<int64_t> sizes(const Handle& t) { return copy_array(t.sizes()); }
 rust::Vec<int64_t> strides(const Handle& t) { return copy_array(t.strides()); }
 rust::Vec<double> values(const Handle& t) {
@@ -158,6 +163,28 @@ Tensor binary(Binary op, const Handle& x, const Handle& y) {
     throw std::invalid_argument("unknown operation");
 }
 
+Tensor interpolate(const Handle& x, Shape size, Interpolation mode, bool align) {
+    at::IntArrayRef dims(size.data(), size.size());
+    switch (mode) {
+        case Interpolation::Nearest: return wrap(at::upsample_nearest2d(x, dims));
+        case Interpolation::Bilinear: return wrap(at::upsample_bilinear2d(x, dims, align));
+        case Interpolation::Bicubic: return wrap(at::upsample_bicubic2d(x, dims, align));
+    }
+    throw std::invalid_argument("unknown interpolation mode");
+}
+Tensor grid_sample(const Handle& x, const Handle& grid, Interpolation mode, Padding padding, bool align) {
+    return wrap(at::grid_sampler(x, grid, static_cast<int64_t>(mode), static_cast<int64_t>(padding), align));
+}
+Tensor conv2d_bias(const Handle& x, const Handle& w, const Handle& b, const Conv2d& opts) {
+    return wrap(at::conv2d(x, w, b, opts.stride, opts.padding, opts.dilation, opts.groups));
+}
+Tensor conv2d(const Handle& x, const Handle& w, const Conv2d& opts) {
+    return conv2d_bias(x, w, {}, opts);
+}
+Tensor batch_norm(const Handle& x, const Handle& mean, const Handle& variance,
+                  const Handle& w, const Handle& b, double eps) {
+    return wrap(at::batch_norm(x, w, b, mean, variance, false, 0., eps, true));
+}
 Tensor linear(const Handle& x, const Handle& w) { return wrap(at::linear(x, w)); }
 Tensor linear_bias(const Handle& x, const Handle& w, const Handle& b) {
     return wrap(at::linear(x, w, b));

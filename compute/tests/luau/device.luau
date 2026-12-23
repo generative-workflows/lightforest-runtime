@@ -41,6 +41,9 @@ if count == 0 then
     return
 end
 
+assert(not pcall(function() x:cuda():toBuffer() end))
+assert(buffer.readf32(x:cuda():cpu():toBuffer(), 4) == 2)
+
 for i = 0, count - 1 do
     local d = devices[i + 2]
     assert(d.type == "cuda" and d.index == i)

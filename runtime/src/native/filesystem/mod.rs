@@ -150,6 +150,9 @@ fn filename(name: OsString) -> io::Result<String> {
 }
 
 pub fn list(ctx: &FilesystemContext, path: &str) -> io::Result<Vec<String>> {
+    if let (Roots::Mounted(mounts), "/") = (&ctx.0, path) {
+        return Ok(mounts.keys().cloned().collect());
+    }
     match ctx.resolve(path, FilesystemAccess::ReadOnly)? {
         Location::Host(path) => fs::read_dir(path)?
             .map(|e| filename(e?.file_name()))

@@ -5,7 +5,8 @@ use lightforest_runtime::mlua::{
 
 use super::execution;
 use crate::inference::tensor::{
-    Binary, DType, Device, Init, Join, Partition, Reduction, Tensor, Unary,
+    Binary, Conv2d, DType, Device, Init, Interpolation, Join, Padding, Partition, Reduction,
+    Tensor, Unary,
 };
 
 type T = UserDataRef<Tensor>;
@@ -54,6 +55,10 @@ impl UserData for Tensor {
             transfer(lua, t, device, dtype)
         });
         m.add_function("cpu", |lua, t| transfer(lua, t, Device::Cpu, None));
+        m.add_method("toBuffer", |lua, t, ()| {
+            t.with_bytes(&*execution(lua)?, |bytes| lua.create_buffer(bytes))
+                .map_err(Error::external)?
+        });
         m.add_function("cuda", |lua, (t, index)| {
             transfer(lua, t, Device::cuda(index).map_err(Error::external)?, None)
         });
@@ -345,6 +350,45 @@ fn activations(lua: &Lua, native: &Table) -> Result<()> {
     Ok(())
 }
 
+fn interpolation(mode: &str) -> Result<Interpolation> {
+    match mode {
+        "nearest" => Ok(Interpolation::Nearest),
+        "bilinear" => Ok(Interpolation::Bilinear),
+        "bicubic" => Ok(Interpolation::Bicubic),
+        _ => Err(Error::runtime(format!("unknown interpolation mode {mode}"))),
+    }
+}
+
+fn pair(lua: &Lua, value: Value) -> Result<[i64; 2]> {
+    if value.is_table() {
+        lua.unpack(value)
+    } else {
+        Ok([lua.unpack(value)?; 2])
+    }
+}
+
+fn convolution(lua: &Lua, options: Option<Table>) -> Result<Conv2d> {
+    let mut conv = Conv2d {
+        stride: [1; 2],
+        padding: [0; 2],
+        dilation: [1; 2],
+        groups: 1,
+    };
+    if let Some(options) = options {
+        for entry in options.pairs::<String, Value>() {
+            let (name, value) = entry?;
+            match name.as_str() {
+                "stride" => conv.stride = pair(lua, value)?,
+                "padding" => conv.padding = pair(lua, value)?,
+                "dilation" => conv.dilation = pair(lua, value)?,
+                "groups" => conv.groups = lua.unpack(value)?,
+                _ => return Err(Error::runtime(format!("unknown conv2d option {name}"))),
+            }
+        }
+    }
+    Ok(conv)
+}
+
 fn layers(lua: &Lua, native: &Table) -> Result<()> {
     native.set(
         "attention",
@@ -355,6 +399,64 @@ fn layers(lua: &Lua, native: &Table) -> Result<()> {
             q.attention(&*execution(lua)?, &k, &v)
                 .map_err(Error::external)
         })?,
+    )?;
+    native.set(
+        "interpolate",
+        lua.create_function(|lua, (x, size, mode, align): (T, [i64; 2], String, bool)| {
+            x.interpolate(&*execution(lua)?, &size, interpolation(&mode)?, align)
+                .map_err(Error::external)
+        })?,
+    )?;
+    native.set(
+        "gridSample",
+        lua.create_function(
+            |lua, (x, grid, mode, padding, align): (T, T, String, String, bool)| {
+                let padding = match padding.as_str() {
+                    "zeros" => Padding::Zeros,
+                    "border" => Padding::Border,
+                    "reflection" => Padding::Reflection,
+                    _ => return Err(Error::runtime(format!("unknown padding mode {padding}"))),
+                };
+                x.grid_sample(
+                    &*execution(lua)?,
+                    &grid,
+                    interpolation(&mode)?,
+                    padding,
+                    align,
+                )
+                .map_err(Error::external)
+            },
+        )?,
+    )?;
+    native.set(
+        "conv2d",
+        lua.create_function(
+            |lua, (x, w, b, options): (T, T, Option<T>, Option<Table>)| {
+                x.conv2d(
+                    &*execution(lua)?,
+                    &w,
+                    b.as_deref(),
+                    &convolution(lua, options)?,
+                )
+                .map_err(Error::external)
+            },
+        )?,
+    )?;
+    native.set(
+        "batchNorm",
+        lua.create_function(
+            |lua, (x, mean, variance, w, b, eps): (T, T, T, T, T, Option<f64>)| {
+                x.batch_norm(
+                    &*execution(lua)?,
+                    &mean,
+                    &variance,
+                    &w,
+                    &b,
+                    eps.unwrap_or(1e-5),
+                )
+                .map_err(Error::external)
+            },
+        )?,
     )?;
     native.set(
         "linear",

@@ -20,6 +20,8 @@ declare extern type Tensor with
     read device: Device
     function to(self, device: Device | string, dtype: TensorDType?): Tensor
     function cpu(self): Tensor
+    --[[ Copies a CPU tensor in contiguous order, preserving its dtype. ]]
+    function toBuffer(self): buffer
     function cuda(self, index: number?): Tensor
     function reshape(self, shape: {number}): Tensor
     function permute(self, dims: {number}): Tensor

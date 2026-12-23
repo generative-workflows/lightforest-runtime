@@ -80,6 +80,11 @@ fn cuda_attention() {
 }
 
 #[test]
+fn spatial_operations_on_available_devices() {
+    run(include_str!("luau/spatial.luau"), Capabilities::new());
+}
+
+#[test]
 fn tensor_indexing() {
     run(include_str!("luau/indexing.luau"), Capabilities::new());
 }

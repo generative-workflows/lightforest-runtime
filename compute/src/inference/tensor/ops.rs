@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, ensure};
 
 use super::{
-    AtenTensor, Binary, DType, Device, ExecutionContext, Init, Join, Partition, Reduction, Tensor,
-    Unary,
+    AtenTensor, Binary, Conv2d, DType, Device, ExecutionContext, Init, Interpolation, Join,
+    Padding, Partition, Reduction, Tensor, Unary,
 };
 
 impl Tensor {
@@ -20,6 +20,20 @@ impl Tensor {
     }
 
     // Storage
+    /// Borrow the logical bytes while the storage (or a packed copy) is resident.
+    pub fn with_bytes<R>(
+        &self,
+        ctx: &ExecutionContext,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R> {
+        ensure!(
+            self.device == Device::Cpu,
+            "move the tensor to CPU before reading its bytes"
+        );
+        let data = ctx.acquire(self)?.contiguous()?;
+        Ok(read(data.bytes()?))
+    }
+
     pub fn cast(&self, ctx: &ExecutionContext, dtype: DType) -> Result<Self> {
         self.to(ctx, self.device, dtype)
     }
@@ -194,6 +208,93 @@ impl Tensor {
             ctx.acquire(self)?
                 .attention(&*ctx.acquire(k)?, &*ctx.acquire(v)?)?,
         )
+    }
+
+    pub fn interpolate(
+        &self,
+        ctx: &ExecutionContext,
+        size: &[i64; 2],
+        mode: Interpolation,
+        align: bool,
+    ) -> Result<Self> {
+        ensure!(self.shape.len() == 4, "interpolate expects an NCHW tensor");
+        ensure!(
+            size.iter().all(|&n| n > 0),
+            "expected positive output dimensions"
+        );
+        ensure!(
+            mode != Interpolation::Nearest || !align,
+            "nearest does not support alignCorners"
+        );
+        Self::allocated(ctx.acquire(self)?.interpolate(size, mode, align)?)
+    }
+
+    pub fn grid_sample(
+        &self,
+        ctx: &ExecutionContext,
+        grid: &Self,
+        mode: Interpolation,
+        padding: Padding,
+        align: bool,
+    ) -> Result<Self> {
+        self.check_dtype(grid)?;
+        Self::allocated(ctx.acquire(self)?.grid_sample(
+            &*ctx.acquire(grid)?,
+            mode,
+            padding,
+            align,
+        )?)
+    }
+
+    pub fn conv2d(
+        &self,
+        ctx: &ExecutionContext,
+        weight: &Self,
+        bias: Option<&Self>,
+        options: &Conv2d,
+    ) -> Result<Self> {
+        self.check_dtype(weight)?;
+        ensure!(weight.shape.len() == 4, "expected 2D convolution weights");
+        ensure!(options.groups > 0, "groups must be positive");
+        if let Some(bias) = bias {
+            self.check_dtype(bias)?;
+        }
+        let bias = bias.map(|b| ctx.acquire(b)).transpose()?;
+        Self::allocated(ctx.acquire(self)?.conv2d(
+            &*ctx.acquire(weight)?,
+            bias.as_deref(),
+            options,
+        )?)
+    }
+
+    pub fn batch_norm(
+        &self,
+        ctx: &ExecutionContext,
+        mean: &Self,
+        variance: &Self,
+        weight: &Self,
+        bias: &Self,
+        eps: f64,
+    ) -> Result<Self> {
+        let channels = *self
+            .shape
+            .get(1)
+            .context("batchNorm expects a channel dimension")?;
+        ensure!(eps.is_finite() && eps >= 0., "invalid batchNorm epsilon");
+        for parameter in [mean, variance, weight, bias] {
+            self.check_dtype(parameter)?;
+            ensure!(
+                parameter.shape == [channels],
+                "expected one value per channel"
+            );
+        }
+        Self::allocated(ctx.acquire(self)?.batch_norm(
+            &*ctx.acquire(mean)?,
+            &*ctx.acquire(variance)?,
+            &*ctx.acquire(weight)?,
+            &*ctx.acquire(bias)?,
+            eps,
+        )?)
     }
 
     pub fn linear(

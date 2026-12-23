@@ -32,7 +32,7 @@ function fs.metadata(path: string): Metadata
     return native.metadata(path)
 end
 
---[[ Returns immediate entry names in filesystem order. ]]
+--[[ Returns immediate entry names. On a mounted filesystem, listing / returns the available mount names. ]]
 function fs.list(path: string): {string}
     return native.list(path)
 end

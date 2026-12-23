@@ -19,6 +19,13 @@ fn libtorch() -> Result<PathBuf, Box<dyn Error>> {
     Ok(PathBuf::from("../.dist").join(name).join("libtorch"))
 }
 
+// Cargo applies link arguments only to this package's targets. Export them
+// as metadata for executables that embed compute.
+fn link_arg(name: &str, arg: &str) {
+    println!("cargo:rustc-link-arg={arg}");
+    println!("cargo:{name}={arg}");
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     for path in ["native", "src/inference/tensor/aten.rs", "luau"] {
         println!("cargo:rerun-if-changed={path}");
@@ -72,8 +79,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("cargo:rustc-link-lib=c10_cuda");
                 // ATen registers CUDA kernels when the library loads, even when
                 // the host references only generic ATen symbols.
-                println!(
-                    "cargo:rustc-link-arg=-Wl,--push-state,--no-as-needed,-ltorch_cuda,--pop-state"
+                link_arg(
+                    "cuda",
+                    "-Wl,--push-state,--no-as-needed,-ltorch_cuda,--pop-state",
                 );
             }
             "$ORIGIN/../lib"
@@ -81,9 +89,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok("macos") => "@loader_path/../lib",
         _ => return Ok(()),
     };
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{relative}");
+    link_arg("rpath", &format!("-Wl,-rpath,{relative}"));
     if env::var("PROFILE").as_deref() == Ok("debug") {
-        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
+        link_arg("debug_rpath", &format!("-Wl,-rpath,{}", lib.display()));
     }
     Ok(())
 }

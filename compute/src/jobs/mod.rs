@@ -8,4 +8,4 @@ mod registry;
 pub use abi::{Descriptor, Fields, Request, Value};
 pub use bindings::library;
 pub use execution::{CancelHandle, Job};
-pub use registry::Registry;
+pub use registry::{Registration, Registry};

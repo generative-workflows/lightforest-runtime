@@ -6,7 +6,10 @@
 
 namespace lightforest {
 struct Placement;
+struct Conv2d;
 struct CudaProperties;
+enum class Interpolation : uint8_t;
+enum class Padding : uint8_t;
 enum class Init : uint8_t;
 enum class DType : uint8_t;
 enum class Binary : uint8_t;
@@ -29,6 +32,7 @@ DType dtype(const Handle&);
 Tensor from_values(rust::Slice<const double>, DType, Placement);
 Tensor load_bytes(rust::Slice<const uint8_t>, Shape, DType, DType, Placement);
 void copy_pixels(Handle&, size_t, rust::Slice<const uint8_t>);
+rust::Slice<const uint8_t> bytes(const Handle&);
 rust::Vec<int64_t> sizes(const Handle&);
 rust::Vec<int64_t> strides(const Handle&);
 int64_t offset(const Handle&);
@@ -36,6 +40,11 @@ bool aliases(const Handle&, const Handle&);
 Tensor view(const Handle&, Shape, Shape, int64_t);
 Tensor to(const Handle&, Placement, DType);
 Tensor binary(Binary, const Handle&, const Handle&);
+Tensor interpolate(const Handle&, Shape, Interpolation, bool);
+Tensor grid_sample(const Handle&, const Handle&, Interpolation, Padding, bool);
+Tensor conv2d(const Handle&, const Handle&, const Conv2d&);
+Tensor conv2d_bias(const Handle&, const Handle&, const Handle&, const Conv2d&);
+Tensor batch_norm(const Handle&, const Handle&, const Handle&, const Handle&, const Handle&, double);
 Tensor linear(const Handle&, const Handle&);
 Tensor linear_bias(const Handle&, const Handle&, const Handle&);
 Tensor rms_norm(const Handle&, const Handle&, double);

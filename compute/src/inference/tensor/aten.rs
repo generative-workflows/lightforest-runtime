@@ -3,10 +3,13 @@ use cxx::{CxxVector, UniquePtr};
 
 use super::Device;
 
-pub use ffi::{Binary, DType, Init, Join, Partition, Reduction, Unary};
+pub use ffi::{
+    Binary, Conv2d, DType, Init, Interpolation, Join, Padding, Partition, Reduction, Unary,
+};
 
 // SAFETY: Native functions accept borrowed slices only for the duration of
-// each call and return owned tensors. C++ exceptions cross as Results.
+// each call. The slice returned by bytes borrows contiguous CPU storage
+// held by the input handle. C++ exceptions cross as Results.
 #[cxx::bridge(namespace = "lightforest")]
 mod ffi {
     enum DeviceKind {
@@ -25,6 +28,26 @@ mod ffi {
         major: i32,
         minor: i32,
         multi_processor_count: i32,
+    }
+
+    struct Conv2d {
+        stride: [i64; 2],
+        padding: [i64; 2],
+        dilation: [i64; 2],
+        groups: i64,
+    }
+
+    // Discriminants match ATen's grid_sampler modes.
+    enum Interpolation {
+        Bilinear = 0,
+        Nearest = 1,
+        Bicubic = 2,
+    }
+
+    enum Padding {
+        Zeros = 0,
+        Border = 1,
+        Reflection = 2,
     }
 
     enum DType {
@@ -135,6 +158,7 @@ mod ffi {
         ) -> Result<UniquePtr<Handle>>;
         #[cfg(feature = "media")]
         fn copy_pixels(output: Pin<&mut Handle>, index: usize, bytes: &[u8]) -> Result<()>;
+        fn bytes(t: &Handle) -> Result<&[u8]>;
         fn sizes(t: &Handle) -> Result<Vec<i64>>;
         fn strides(t: &Handle) -> Result<Vec<i64>>;
         fn offset(t: &Handle) -> Result<i64>;
@@ -147,6 +171,34 @@ mod ffi {
         ) -> Result<UniquePtr<Handle>>;
         fn to(t: &Handle, device: Placement, dtype: DType) -> Result<UniquePtr<Handle>>;
         fn binary(op: Binary, x: &Handle, y: &Handle) -> Result<UniquePtr<Handle>>;
+        fn interpolate(
+            x: &Handle,
+            size: &[i64],
+            mode: Interpolation,
+            align: bool,
+        ) -> Result<UniquePtr<Handle>>;
+        fn grid_sample(
+            x: &Handle,
+            grid: &Handle,
+            mode: Interpolation,
+            padding: Padding,
+            align: bool,
+        ) -> Result<UniquePtr<Handle>>;
+        fn conv2d(x: &Handle, w: &Handle, options: &Conv2d) -> Result<UniquePtr<Handle>>;
+        fn conv2d_bias(
+            x: &Handle,
+            w: &Handle,
+            b: &Handle,
+            options: &Conv2d,
+        ) -> Result<UniquePtr<Handle>>;
+        fn batch_norm(
+            x: &Handle,
+            mean: &Handle,
+            variance: &Handle,
+            w: &Handle,
+            b: &Handle,
+            eps: f64,
+        ) -> Result<UniquePtr<Handle>>;
         fn linear(x: &Handle, w: &Handle) -> Result<UniquePtr<Handle>>;
         fn linear_bias(x: &Handle, w: &Handle, bias: &Handle) -> Result<UniquePtr<Handle>>;
         fn rms_norm(x: &Handle, w: &Handle, eps: f64) -> Result<UniquePtr<Handle>>;
@@ -293,6 +345,9 @@ impl AtenTensor {
     pub fn copy_pixels(&mut self, index: usize, bytes: &[u8]) -> Result<()> {
         Ok(ffi::copy_pixels(self.0.pin_mut(), index, bytes)?)
     }
+    pub fn bytes(&self) -> Result<&[u8]> {
+        Ok(ffi::bytes(&self.0)?)
+    }
     pub fn sizes(&self) -> Result<Vec<i64>> {
         Ok(ffi::sizes(&self.0)?)
     }
@@ -313,6 +368,41 @@ impl AtenTensor {
     }
     pub fn binary(&self, op: Binary, y: &Self) -> Result<Self> {
         Self::new(ffi::binary(op, &self.0, &y.0)?)
+    }
+    pub fn interpolate(&self, size: &[i64], mode: Interpolation, align: bool) -> Result<Self> {
+        Self::new(ffi::interpolate(&self.0, size, mode, align)?)
+    }
+    pub fn grid_sample(
+        &self,
+        grid: &Self,
+        mode: Interpolation,
+        padding: Padding,
+        align: bool,
+    ) -> Result<Self> {
+        Self::new(ffi::grid_sample(&self.0, &grid.0, mode, padding, align)?)
+    }
+    pub fn conv2d(&self, w: &Self, b: Option<&Self>, options: &Conv2d) -> Result<Self> {
+        Self::new(match b {
+            Some(b) => ffi::conv2d_bias(&self.0, &w.0, &b.0, options)?,
+            None => ffi::conv2d(&self.0, &w.0, options)?,
+        })
+    }
+    pub fn batch_norm(
+        &self,
+        mean: &Self,
+        variance: &Self,
+        w: &Self,
+        b: &Self,
+        eps: f64,
+    ) -> Result<Self> {
+        Self::new(ffi::batch_norm(
+            &self.0,
+            &mean.0,
+            &variance.0,
+            &w.0,
+            &b.0,
+            eps,
+        )?)
     }
     pub fn linear(&self, w: &Self) -> Result<Self> {
         Self::new(ffi::linear(&self.0, &w.0)?)

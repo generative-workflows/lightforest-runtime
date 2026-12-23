@@ -29,6 +29,33 @@ fn register(registry: &Registry, name: &str, module: Module) -> Result<()> {
 }
 
 #[test]
+fn scoped_registration_reverts_an_abandoned_reload() -> Result<()> {
+    let registry = Registry::default();
+    let runtime = Runtime::new();
+    let load = |name: &str, previous: Option<&jobs::Registration>| {
+        let source = format!("return {{ name = '{name}', run = function() return {{}} end }}");
+        block_on(registry.register_scoped(
+            "scale",
+            module(&runtime, &source)?,
+            InstanceConfig::new(),
+            previous,
+        ))
+    };
+    let original = load("first", None)?;
+    assert!(load("duplicate", None).is_err());
+    let candidate = load("second", Some(&original))?;
+    assert_eq!(registry.discover()["scale"].name.as_deref(), Some("second"));
+    drop(candidate);
+    assert_eq!(registry.discover()["scale"].name.as_deref(), Some("first"));
+    let replacement = load("third", Some(&original))?;
+    drop(original);
+    assert_eq!(registry.discover()["scale"].name.as_deref(), Some("third"));
+    drop(replacement);
+    assert!(registry.discover().is_empty());
+    Ok(())
+}
+
+#[test]
 fn init_gets_only_config_and_each_submission_has_fresh_state() -> Result<()> {
     let registry = Registry::default();
     register(

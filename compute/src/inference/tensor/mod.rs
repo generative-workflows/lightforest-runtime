@@ -12,7 +12,9 @@ use anyhow::{Result, ensure};
 use aten::AtenTensor;
 use storage::Storage;
 
-pub use aten::{Binary, DType, Init, Join, Partition, Reduction, Unary};
+pub use aten::{
+    Binary, Conv2d, DType, Init, Interpolation, Join, Padding, Partition, Reduction, Unary,
+};
 pub use execution::ExecutionContext;
 pub use storage::Region;
 

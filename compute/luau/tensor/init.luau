@@ -16,6 +16,16 @@ export type Protocol<T> = {
     storages: ((T) -> {Tensor})?,
 }
 
+export type Interpolation = "nearest" | "bilinear" | "bicubic"
+export type Padding = "zeros" | "border" | "reflection"
+type Pair = number | {number}
+export type Conv2dOptions = {
+    stride: Pair?,
+    padding: Pair?,
+    dilation: Pair?,
+    groups: number?,
+}
+
 type TensorList = {read [number]: TensorLike}
 type Factory = (Shape, DType, DeviceLike) -> Tensor
 type Unary = (Tensor) -> Tensor
@@ -75,6 +85,10 @@ type Native = {
 
     -- Layers
     attention: (Tensor, Tensor, Tensor, {}?) -> Tensor,
+    batchNorm: (Tensor, Tensor, Tensor, Tensor, Tensor, number?) -> Tensor,
+    conv2d: (Tensor, Tensor, Tensor?, Conv2dOptions?) -> Tensor,
+    gridSample: (Tensor, Tensor, Interpolation, Padding, boolean) -> Tensor,
+    interpolate: (Tensor, Shape, Interpolation, boolean) -> Tensor,
     linear: (Tensor, Tensor, Tensor?) -> Tensor,
     matmul: (Tensor, Tensor) -> Tensor,
     rmsNorm: (Tensor, Tensor, number) -> Tensor,
@@ -518,6 +532,34 @@ end)
 --[[ Computes scaled dot-product attention. The native implementation accepts only empty or omitted options. ]]
 function tensor.scaled_dot_product_attention(q: TensorLike, k: TensorLike, v: TensorLike, options: {}?): TensorLike
     return scaled_dot_product_attention(q, k, v, options)
+end
+
+local batchNorm = dispatch.unary("batchNorm", native.batchNorm)
+
+--[[ Normalizes each channel using saved mean and variance, then applies weight and bias. Defaults to epsilon 1e-5. ]]
+function tensor.batchNorm(x: TensorLike, mean: Tensor, variance: Tensor, weight: Tensor, bias: Tensor, eps: number?): TensorLike
+    return batchNorm(x, mean, variance, weight, bias, eps)
+end
+
+local conv2d = dispatch.ternary("conv2d", native.conv2d)
+
+--[[ Convolves a channel-first image or batch with 2D kernels. Stride, padding and dilation accept scalars or height-width pairs. ]]
+function tensor.conv2d(x: TensorLike, weight: TensorLike, bias: TensorLike?, options: Conv2dOptions?): TensorLike
+    return conv2d(x, weight, bias, options)
+end
+
+local gridSample = dispatch.binary("gridSample", native.gridSample)
+
+--[[ Samples a batch at normalized grid coordinates in [-1, 1]. Defaults to bilinear, zero padding and unaligned corners. ]]
+function tensor.gridSample(x: TensorLike, grid: TensorLike, mode: Interpolation?, padding: Padding?, alignCorners: boolean?): TensorLike
+    return gridSample(x, grid, mode or "bilinear", padding or "zeros", alignCorners or false)
+end
+
+local interpolate = dispatch.unary("interpolate", native.interpolate)
+
+--[[ Resizes an NCHW batch to {height, width}. Defaults to nearest sampling and unaligned corners. ]]
+function tensor.interpolate(x: TensorLike, size: Shape, mode: Interpolation?, alignCorners: boolean?): TensorLike
+    return interpolate(x, size, mode or "nearest", alignCorners or false)
 end
 
 local linear = dispatch.ternary("linear", native.linear)

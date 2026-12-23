@@ -52,11 +52,10 @@ Run the inference example with `cargo run -p lightforest-compute --example 01-he
 
 ## Compute jobs
 
-A compute script is a Luau module. Export `run` for a single operation.
+Each job runs a Luau module in a fresh VM on its own thread.
 
 ```luau
 return {
-    name = "Double",
     run = function(input)
         return { value = 2 * input.value }
     end,
@@ -64,47 +63,34 @@ return {
 ```
 
 Register the compiled module with `registry.register("double", module, config).await?`.
-Install `lightforest_compute::jobs::library(registry)` under `compute` in the
-calling runtime. Choose the worker's libraries when compiling its module.
-Each call gets a fresh VM on its own thread.
+Expose `lightforest_compute::jobs::library(registry)` as `@compute` in the caller.
 
 ```luau
 local jobs = require("@compute/jobs")
-local operation = jobs.discover().double
 local job = jobs.submit("double", { input = { value = 21 } })
-print(operation.name, job:await().value)
+print(job:await().value) -- 42
 ```
 
-- For setup, export `init(config, id)` in place of `run`. It returns the
-  function that handles `input`. Pass selected weights in `request.config`
-  and per-call data in `request.input`. An operation with only `run` takes
-  no configuration. Run `cargo run -p lightforest-compute --example 02-jobs`
-  to try a caller-selected safetensors file.
-- An optional `discover()` returns a map from local IDs to descriptors.
-  The host runs discovery in a disposable VM. A successful registration
-  replaces the module's entries together. Callers use `module/id` and
-  the script gets the local ID in `init(config, id)` and `run(input, socket, id)`.
-  Descriptors can supply `name`, `description` and JSON Schemas for
-  `config`, `input` and `output`. Schemas are descriptive only.
-- Arguments and results are tables with string keys. Values can contain
-  JSON data, Luau buffers and open files. Use `@std/json` for null and
-  empty arrays. Buffers are copied across VMs. Passing a file shares the
-  open file and preserves its permissions. No cursor position is transferred.
-  In Luau, each new handle starts `:write()` at byte zero without truncating
-  the file. Append mode still writes at EOF. Writes are ordered per handle.
-  Coordinate overlapping writes across handles.
-  Pass a writable file for output or use `Registry::new` to grant the worker
-  an output directory through `InstanceConfig`.
-  Default workers have no filesystem mounts.
-- `local job, socket = jobs.connect(id, request)` adds a host-created Tokio
-  byte stream. Use `socket.reader` and `socket.writer` as ordinary `@std/io`
-  streams. Close the writer to signal EOF and drain the reader before
-  awaiting the job. The stream applies backpressure in each direction.
-- Await a job once. Script errors surface at `job:await()`. Another coroutine
-  can call `job:cancel()` to interrupt Luau or wake a suspended job.
-  Cancellation takes effect after module loading and cannot preempt a
-  blocking native call. The host can bound top-level Luau execution with
-  `InstanceConfig::execution_limit`.
+For one-time setup within a job, export `init(config, id)` instead of `run`.
+It returns the function that handles `input`. Run
+`cargo run -p lightforest-compute --example 02-jobs` to try loading weights
+from a caller-selected file.
+
+For multiple operations, export `discover()` returning a map of local IDs to
+descriptors. Callers see `module/id` in `jobs.discover()`. The worker receives
+the local ID in `init(config, id)` and `run(input, socket, id)`. The runtime
+doesn't validate requests or results against descriptor schemas.
+
+Requests and results are string-keyed tables of JSON values, buffers and
+open files. Buffers are copied. Files retain their permissions. Each handle
+writes from byte zero unless opened for append. Coordinate overlapping writes
+across handles. Workers have no filesystem mounts by default.
+
+For streaming, `local job, socket = jobs.connect(id, request)` gives both sides
+a reader and writer. Close the writer to signal EOF and drain the reader
+before calling `job:await()`. Await once to get the result or raise the script
+error. Another coroutine can call `job:cancel()`. Cancellation cannot interrupt
+a blocking native call.
 
 ## Live capture
 
